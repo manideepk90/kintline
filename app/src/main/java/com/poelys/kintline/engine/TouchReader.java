@@ -45,6 +45,20 @@ final class TouchReader extends Thread {
 
     /** Finds the built-in touchscreen: a direct-input device with multi-touch X, not a pen. */
     static TouchReader open(Sink sink) {
+        String best = fromSysfs();
+        if (best == null) {
+            // Some vendors' SELinux policy (e.g. Samsung S21 FE) denies the shell user the sysfs
+            // files, while getevent -p still works: shell is in the "input" group.
+            best = fromGetevent(Sys.exec("getevent", "-p"));
+            if (best != null) Log.i("touchscreen found via getevent -p (sysfs not readable)");
+        }
+        if (best == null) return null;
+        int[] range = axisRange(Sys.exec("getevent", "-p", best));
+        Log.i("touchscreen " + best + " x=" + range[0] + ".." + range[1] + " y=" + range[2] + ".." + range[3]);
+        return new TouchReader(sink, best, range);
+    }
+
+    private static String fromSysfs() {
         File[] devs = new File("/sys/class/input").listFiles();
         if (devs == null) return null;
         String best = null;
@@ -63,10 +77,73 @@ final class TouchReader extends Thread {
                 best = "/dev/input/" + n;
             }
         }
-        if (best == null) return null;
-        int[] range = axisRange(best);
-        Log.i("touchscreen " + best + " x=" + range[0] + ".." + range[1] + " y=" + range[2] + ".." + range[3]);
-        return new TouchReader(sink, best, range);
+        return best;
+    }
+
+    /**
+     * Same choice as {@link #fromSysfs}, made from the output of {@code getevent -p}: one block per
+     * device, starting with "add device N: /dev/input/eventN".
+     */
+    static String fromGetevent(String out) {
+        String best = null;
+        int bestScore = -1;
+        String[] blocks = out.split("add device ");
+        for (int b = 1; b < blocks.length; b++) {
+            String block = blocks[b];
+            int colon = block.indexOf(':'), nl = block.indexOf('\n');
+            if (colon < 0 || (nl >= 0 && colon > nl)) continue;
+            String node = block.substring(colon + 1, nl < 0 ? block.length() : nl).trim();
+            if (!node.startsWith("/dev/input/")) continue;
+            if (!block.contains("INPUT_PROP_DIRECT")) continue;
+            if (axisLine(block, "0035") == null) continue; // ABS_MT_POSITION_X
+            String name = quoted(block, "name:").toLowerCase(Locale.US);
+            if (name.contains("pen") || name.contains("stylus") || name.contains("wacom")) continue;
+            int score = name.contains("touch") ? 2 : 1;
+            if (score > bestScore) {
+                bestScore = score;
+                best = node;
+            }
+        }
+        return best;
+    }
+
+    /** {minX, maxX, minY, maxY} of the multi-touch axes, from {@code getevent -p <device>}. */
+    static int[] axisRange(String out) {
+        int[] r = {0, 4095, 0, 4095};
+        String x = axisLine(out, "0035"), y = axisLine(out, "0036");
+        if (x != null) { r[0] = num(x, "min ", r[0]); r[1] = num(x, "max ", r[1]); }
+        if (y != null) { r[2] = num(y, "min ", r[2]); r[3] = num(y, "max ", r[3]); }
+        return r;
+    }
+
+    /**
+     * The ABS line for one axis code, or null. The first axis shares its line with the section
+     * header ("ABS (0003): 0035  : value 0, min 0, max 4095, ..."), so a prefix ending in ':' is
+     * skipped before comparing.
+     */
+    private static String axisLine(String out, String code) {
+        boolean inAbs = false;
+        for (String line : out.split("\n")) {
+            String t = line.trim();
+            if (t.startsWith("ABS (")) {
+                inAbs = true;
+                t = t.substring(t.indexOf(':') + 1).trim();
+            } else if (t.matches("^[A-Z]+ \\([0-9a-fA-F]{4}\\):.*") || t.startsWith("input props")) {
+                inAbs = false; // another event type's section
+            }
+            if (inAbs && t.startsWith(code) && t.contains("max ")) return t;
+        }
+        return null;
+    }
+
+    private static String quoted(String block, String key) {
+        for (String line : block.split("\n")) {
+            String t = line.trim();
+            if (!t.startsWith(key)) continue;
+            int a = t.indexOf('"'), b = t.lastIndexOf('"');
+            return a >= 0 && b > a ? t.substring(a + 1, b) : t.substring(key.length()).trim();
+        }
+        return "";
     }
 
     @Override
@@ -114,24 +191,16 @@ final class TouchReader extends Thread {
         }
     }
 
-    private static int[] axisRange(String dev) {
-        int[] r = {0, 4095, 0, 4095};
-        for (String line : Sys.exec("getevent", "-p", dev).split("\n")) {
-            String t = line.trim();
-            boolean isX = t.startsWith("0035"), isY = t.startsWith("0036");
-            if (!isX && !isY) continue;
-            int min = num(t, "min "), max = num(t, "max ");
-            if (isX) { r[0] = min; r[1] = max; } else { r[2] = min; r[3] = max; }
-        }
-        return r;
-    }
-
-    private static int num(String s, String key) {
+    private static int num(String s, String key, int fallback) {
         int i = s.indexOf(key);
-        if (i < 0) return 0;
+        if (i < 0) return fallback;
         int j = i + key.length(), k = j;
         while (k < s.length() && (Character.isDigit(s.charAt(k)) || s.charAt(k) == '-')) k++;
-        return Integer.parseInt(s.substring(j, k));
+        try {
+            return Integer.parseInt(s.substring(j, k));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     private static String read(File f) {
