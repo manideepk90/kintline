@@ -101,7 +101,10 @@ final class PanelRenderer {
     final List<RectF> itemRects = new ArrayList<>();
     private boolean lastVertical = true;
 
-    private static final int DIM = 0x33FFFFFF, MID = 0x99FFFFFF, FG = 0xE6FFFFFF;
+    // Neutral widget marks are alpha variants of the selected accent, not fixed white/grey.
+    private int dimInk() { return (accent & 0x00FFFFFF) | 0x33000000; }
+    private int midInk() { return (accent & 0x00FFFFFF) | 0x99000000; }
+    private int foregroundInk() { return (accent & 0x00FFFFFF) | 0xE6000000; }
 
     Bitmap render(EngineLink.Geometry g, Bitmap reuse) {
         Bitmap b = reuse != null && reuse.getWidth() == g.w && reuse.getHeight() == g.h
@@ -192,7 +195,7 @@ final class PanelRenderer {
         if (v) a.offset(across, along);
         else a.offset(along, across);
 
-        int grey = 0x73FFFFFF, faint = 0x26FFFFFF;
+        int grey = (accent & 0x00FFFFFF) | 0x73000000, faint = (accent & 0x00FFFFFF) | 0x26000000;
         int ink = dimmed(accent, 0.55f);
         boolean showDate = blocks.contains("date") || blocks.contains("clock");
         boolean showBattery = blocks.contains("battery") && battery >= 0;
@@ -441,7 +444,7 @@ final class PanelRenderer {
                 || (id.equals("battery") && battery < 0);
         if (empty || (i == dragBlock && dragOut)) {
             String label = i == dragBlock && dragOut ? "REMOVE" : Settings.blockLabel(id).toUpperCase(Locale.ROOT);
-            TextPaint tp = text(s * 0.12f, hot ? p.getColor() : MID, true);
+            TextPaint tp = text(s * 0.12f, hot ? p.getColor() : midInk(), true);
             if (v) {
                 c.save();
                 c.translate(r.centerX(), r.centerY());
@@ -499,8 +502,8 @@ final class PanelRenderer {
         if (editing && (id.equals("space") || id.equals("notifications"))) return s * 0.7f; // something to grab
         switch (id) {
             case "clock": return v ? clockPitch(s, true) * 15.5f : clockPitch(s, false) * DotFont.cols("00:00");
-            case "date": return v ? s * 0.17f * 2.4f : text(s * 0.2f, MID, true).measureText("WWW 00");
-            case "battery": return v ? batteryPitch(s) * 2.4f + s * 0.15f * 1.3f : text(s * 0.2f, MID, false).measureText("+100%");
+            case "date": return v ? s * 0.17f * 2.4f : text(s * 0.2f, midInk(), true).measureText("WWW 00");
+            case "battery": return v ? batteryPitch(s) * 2.4f + s * 0.15f * 1.3f : text(s * 0.2f, midInk(), false).measureText("+100%");
             case "player": return v ? s * 0.8f + s * 0.86f * 3 + s * 0.3f : s * 0.85f + s * 0.9f * 3 + s * 0.3f;
             case "apps": return apps.size() * cell(id, s, v);
             case "tiles": return tiles.size() * cell(id, s, v);
@@ -563,11 +566,11 @@ final class PanelRenderer {
         String day = String.format(Locale.getDefault(), "%ta", now).toUpperCase(Locale.getDefault());
         String date = String.format(Locale.US, "%02d", now.get(Calendar.DAY_OF_MONTH));
         if (v) {
-            TextPaint tp = text(r.width() * 0.17f, MID, true);
+            TextPaint tp = text(r.width() * 0.17f, midInk(), true);
             c.drawText(day, r.centerX(), r.top + tp.getTextSize(), tp);
             c.drawText(date, r.centerX(), r.top + tp.getTextSize() * 2.25f, tp);
         } else {
-            TextPaint tp = text(r.height() * 0.2f, MID, true);
+            TextPaint tp = text(r.height() * 0.2f, midInk(), true);
             tp.setTextAlign(Paint.Align.LEFT);
             c.drawText(day + " " + date, r.left, r.centerY() + tp.getTextSize() * 0.35f, tp);
         }
@@ -577,21 +580,21 @@ final class PanelRenderer {
         if (battery < 0) return;
         String label = (charging ? "+" : "") + battery + "%";
         if (!v) {
-            TextPaint tp = text(r.height() * 0.2f * batteryTextScale, MID, false);
+            TextPaint tp = text(r.height() * 0.3f * batteryTextScale, midInk(), false);
             tp.setTextAlign(Paint.Align.LEFT);
             c.drawText(label, r.left, r.centerY() + tp.getTextSize() * 0.35f, tp);
             return;
         }
-        // A 2 x 5 grid of dots, bottom row first, then the number.
+        /*// A 2 x 5 grid of dots, bottom row first, then the number.
         float s = r.width(), pad = s * 0.12f, bp = batteryPitch(s);
         int lit = Math.round(battery / 10f);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         for (int i = 0; i < 10; i++) {
             int col = i % 5, row = 1 - i / 5;
-            p.setColor(i < lit ? (battery <= 15 && !charging ? 0xFFFF5A5A : FG) : DIM);
+            p.setColor(i < lit ? foregroundInk() : dimInk());
             c.drawCircle(r.left + pad + col * bp + bp / 2, r.top + row * bp + bp / 2, bp * 0.3f, p);
-        }
-        TextPaint bt = text(s * 0.15f * batteryTextScale, MID, false);
+        }*/
+        TextPaint bt = text(s * 0.25f * batteryTextScale, midInk(), false);
         c.drawText(label, r.centerX(), r.top + bp * 2.4f + bt.getTextSize(), bt);
     }
 
@@ -612,7 +615,7 @@ final class PanelRenderer {
         }
         int extra = notifications.size() - max;
         if (extra > 0) {
-            TextPaint et = text(s * 0.14f * notificationTextScale, MID, false);
+            TextPaint et = text(s * 0.14f * notificationTextScale, midInk(), false);
             if (v) {
                 c.drawText("+" + extra, r.centerX(), pos + et.getTextSize(), et);
                 pos += et.getTextSize() * 1.6f;
@@ -669,7 +672,7 @@ final class PanelRenderer {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(Math.max(1.5f, r.width() * 0.012f));
-        p.setColor(DIM);
+        p.setColor(dimInk());
         c.drawRect(r, p);
         c.drawCircle(r.centerX(), r.centerY(), r.width() * 0.32f, p);
         c.drawCircle(r.centerX(), r.centerY(), r.width() * 0.08f, p);
@@ -689,14 +692,14 @@ final class PanelRenderer {
                 p.setColor((accent & 0x00FFFFFF) | 0x33000000);
                 c.drawCircle(cr.centerX(), cr.centerY(), side * 0.42f, p);
             }
-            if (i == 1) {
+            /*if (i == 1) {
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(Math.max(2f, side * 0.025f));
                 p.setColor(accent);
                 c.drawCircle(cr.centerX(), cr.centerY(), side * 0.36f, p);
-            }
+            }*/
             Glyphs.draw(c, glyphs[i], cr.centerX(), cr.centerY(), side * (i == 1 ? 0.3f : 0.32f) * iconScale,
-                    i == 1 || down ? accent : FG, i == 1);
+                    i == 1 || down ? accent : foregroundInk(), i == 1);
             hits.add(new Hit(cr, ids[i]));
         }
     }
@@ -719,7 +722,7 @@ final class PanelRenderer {
             }
             float side = Math.min(cr.width(), cr.height());
             switch (kind) {
-                case "apps": app(c, apps.get(i), cr, side * 0.58f * iconScale); break;
+                case "apps": app(c, apps.get(i), cr, side * 0.48f * iconScale); break;
                 case "tiles": tile(c, tiles.get(i), cr); break;
                 default: button(c, buttons.get(i), cr, side * 0.42f);
             }
@@ -739,7 +742,7 @@ final class PanelRenderer {
         boolean down = id.equals(pressed);
         boolean active = id.equals("torch") && torchOn;
         pressedDisc(c, r, id);
-        Glyphs.draw(c, id, r.centerX(), r.centerY(), size * iconScale, down || active ? accent : FG, active);
+        Glyphs.draw(c, id, r.centerX(), r.centerY(), size * iconScale, down || active ? accent : foregroundInk(), active);
         hits.add(new Hit(r, id));
     }
 
@@ -749,8 +752,8 @@ final class PanelRenderer {
         pressedDisc(c, r, hit);
         if (app.icon != null) {
             Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
-            if (app.mono) p.setColorFilter(new PorterDuffColorFilter(down ? accent : FG, PorterDuff.Mode.SRC_IN));
-            else p.setAlpha(down ? 255 : 215);
+            // Tint both monochrome and full-colour launcher icons so every strip icon follows the accent.
+            p.setColorFilter(new PorterDuffColorFilter(down ? accent : foregroundInk(), PorterDuff.Mode.SRC_IN));
             float h = size / 2;
             c.drawBitmap(app.icon, null, new RectF(r.centerX() - h, r.centerY() - h, r.centerX() + h, r.centerY() + h), p);
         }
@@ -775,8 +778,8 @@ final class PanelRenderer {
             p.setColor(accent);
             c.drawRoundRect(box, side * 0.06f, side * 0.06f, p);
         }
-        Glyphs.draw(c, id, r.centerX(), r.centerY() - side * 0.08f, side * 0.34f * iconScale, on || down ? accent : MID, on && id.equals("torch"));
-        TextPaint tp = text(side * 0.12f, on ? accent : 0x80FFFFFF, false);
+        Glyphs.draw(c, id, r.centerX(), r.centerY() - side * 0.08f, side * 0.34f * iconScale, on || down ? accent : midInk(), on && id.equals("torch"));
+        TextPaint tp = text(side * 0.12f, on ? accent : midInk(), false);
         c.drawText(Glyphs.tag(id), r.centerX(), r.centerY() + side * 0.3f, tp);
         hits.add(new Hit(r, hit));
     }
@@ -786,14 +789,14 @@ final class PanelRenderer {
         Drawable d = n.icon;
         if (d != null) {
             Drawable m = d.mutate();
-            m.setColorFilter(new PorterDuffColorFilter(FG, PorterDuff.Mode.SRC_IN));
+            m.setColorFilter(new PorterDuffColorFilter(foregroundInk(), PorterDuff.Mode.SRC_IN));
             int s2 = Math.round(size / 2);
             m.setBounds(Math.round(r.centerX()) - s2, Math.round(r.centerY()) - s2,
                     Math.round(r.centerX()) + s2, Math.round(r.centerY()) + s2);
             m.draw(c);
         } else {
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setColor(FG);
+            p.setColor(foregroundInk());
             c.drawCircle(r.centerX(), r.centerY(), size * 0.2f, p);
         }
         hits.add(new Hit(r, hitId));
@@ -808,9 +811,9 @@ final class PanelRenderer {
     private void verticalText(Canvas c, RectF r, String first, String second, String hitId,
                               float firstScale, float secondScale) {
         boolean down = hitId.equals(pressed);
-        TextPaint tp = text(r.width() * 0.2f * firstScale, down ? accent : FG, false);
+        TextPaint tp = text(r.width() * 0.2f * firstScale, down ? accent : foregroundInk(), false);
         tp.setTextAlign(Paint.Align.LEFT);
-        TextPaint dim = text(r.width() * 0.2f * secondScale, down ? accent : MID, false);
+        TextPaint dim = text(r.width() * 0.2f * secondScale, down ? accent : midInk(), false);
         dim.setTextAlign(Paint.Align.LEFT);
         float len = r.height() - r.width() * 0.2f;
         String l1, l2;
@@ -841,9 +844,9 @@ final class PanelRenderer {
     private void horizontalText(Canvas c, RectF r, String first, String second, String hitId,
                                 float firstScale, float secondScale) {
         boolean down = hitId.equals(pressed);
-        TextPaint tp = text(r.height() * 0.22f * firstScale, down ? accent : FG, false);
+        TextPaint tp = text(r.height() * 0.22f * firstScale, down ? accent : foregroundInk(), false);
         tp.setTextAlign(Paint.Align.LEFT);
-        TextPaint dim = text(r.height() * 0.22f * secondScale, down ? accent : MID, false);
+        TextPaint dim = text(r.height() * 0.22f * secondScale, down ? accent : midInk(), false);
         dim.setTextAlign(Paint.Align.LEFT);
         String a = TextUtils.ellipsize(first == null ? "" : first, tp, r.width(), TextUtils.TruncateAt.END).toString();
         String b = TextUtils.ellipsize(second == null ? "" : second.replace('\n', ' '), dim, r.width(), TextUtils.TruncateAt.END).toString();

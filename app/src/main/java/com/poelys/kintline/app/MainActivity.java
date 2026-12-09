@@ -12,6 +12,8 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -313,23 +315,45 @@ public final class MainActivity extends Activity {
         parent.addView(bar);
     }
 
-    /** The accent colour: the clock, the lit dots and what is on. */
+    /** Replaces fixed swatches with a wheel so users can choose any accent hue. */
     private void colourCard() {
         LinearLayout c = section("Colour");
-        LinearLayout sw = Ui.row(this);
-        sw.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 4));
-        for (int col : Settings.ACCENTS) {
-            View d = new View(this);
-            d.setBackground(Ui.rect(col, col == conf.accent ? Ui.TEXT : Ui.EDGE, col == conf.accent ? 2 : 1, 2, this));
-            d.setOnClickListener(v -> {
-                apply(k -> k.accent = col);
-                build();
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 32), Ui.dp(this, 32));
-            lp.rightMargin = Ui.dp(this, 10);
-            sw.addView(d, lp);
+        c.addView(Ui.body(this, "Choose any hue on the colour wheel; the strip updates to match."));
+        HueWheel wheel = new HueWheel(this, conf.accent, colour -> apply(k -> k.accent = colour));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 220), Ui.dp(this, 220));
+        lp.gravity = Gravity.CENTER_HORIZONTAL; lp.topMargin = Ui.dp(this, 12);
+        c.addView(wheel, lp);
+    }
+
+    /** Touch-selectable hue wheel replacing the limited fixed colour swatches. */
+    private static final class HueWheel extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.SweepGradient wheel;
+        private int selected;
+        private final java.util.function.IntConsumer changed;
+        HueWheel(android.content.Context context, int initial, java.util.function.IntConsumer changed) {
+            super(context); this.selected = initial; this.changed = changed;
+            wheel = new android.graphics.SweepGradient(0, 0, new int[] {
+                    0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF, 0xFFFF00FF, 0xFFFF0000}, null);
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         }
-        c.addView(sw);
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float cx=getWidth()/2f, cy=getHeight()/2f, radius=Math.min(cx,cy)*0.88f;
+            canvas.save(); canvas.translate(cx,cy);
+            paint.setShader(wheel); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(radius*0.24f);
+            canvas.drawCircle(0,0,radius*0.82f,paint);
+            paint.setShader(null); paint.setStyle(Paint.Style.FILL); paint.setColor(selected);
+            canvas.drawCircle(0,0,radius*0.47f,paint);
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(Ui.dp(getContext(),3)); paint.setColor(Color.WHITE);
+            canvas.drawCircle(0,0,radius*0.47f,paint); canvas.restore();
+        }
+        @Override public boolean onTouchEvent(android.view.MotionEvent event) {
+            if(event.getAction()!=android.view.MotionEvent.ACTION_DOWN && event.getAction()!=android.view.MotionEvent.ACTION_MOVE) return true;
+            float dx=event.getX()-getWidth()/2f, dy=event.getY()-getHeight()/2f;
+            float hue=((float)Math.toDegrees(Math.atan2(dy,dx))+360f)%360f;
+            selected=Color.HSVToColor(new float[]{hue,0.82f,1f}); changed.accept(selected); invalidate(); return true;
+        }
     }
 
     private View stat(String label, String value) {
