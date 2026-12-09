@@ -74,6 +74,35 @@ public final class Starter {
         return false;
     }
 
+    /**
+     * Stops a root-started engine. Give its shutdown hook time to restore the display first;
+     * if it is wedged (for example after a userspace reboot), run the durable undo journal
+     * before force-killing it.
+     */
+    public static String stopWithRoot() {
+        String command = "PIDS=$(pidof kintline_engine); "
+                + "if [ -z \\"$PIDS\\" ]; then "
+                + "if [ -f /data/local/tmp/kintline-undo.sh ]; then "
+                + "sh /data/local/tmp/kintline-undo.sh && rm -f /data/local/tmp/kintline-undo.sh; "
+                + "fi; echo 'Engine is not running'; exit 0; fi; "
+                + "kill -TERM $PIDS 2>/dev/null; sleep 2; "
+                + "PIDS=$(pidof kintline_engine); "
+                + "if [ -n \\"$PIDS\\" ]; then "
+                + "if [ -f /data/local/tmp/kintline-undo.sh ]; then "
+                + "sh /data/local/tmp/kintline-undo.sh; rm -f /data/local/tmp/kintline-undo.sh; fi; "
+                + "kill -KILL $PIDS 2>/dev/null; "
+                + "fi; echo 'Engine stopped; display restoration checked'";
+        try {
+            Process p = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
+            byte[] b = p.getInputStream().readAllBytes();
+            int exit = p.waitFor();
+            String out = new String(b).trim();
+            return exit == 0 ? out : "Root stop failed: " + out;
+        } catch (Exception e) {
+            return "Root stop failed: " + e.getMessage();
+        }
+    }
+
     /** Starts the engine through su. Blocking; returns the script's output. */
     public static String startWithRoot(Context c) {
         writeScript(c);
