@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// // Copyright 2026 Poelys
+// Copyright 2026 Poelys
 
 package com.poelys.kintline.app;
 
@@ -45,30 +45,30 @@ import java.util.concurrent.Executors;
 /** Settings and status. Every change is saved to the shared config and the engine reloads it. */
 public final class MainActivity extends Activity {
     private static final int REQ_IMAGES = 10;
-    
-        private final Handler main = new Handler(Looper.getMainLooper());
-            private final ExecutorService io = Executors.newSingleThreadExecutor();
-            
-                private Conf conf;
-                    private boolean engineAlive;
-                        private boolean busy;
-                        
-                            private LinearLayout content;
-                                private TextView status;
-                                    private Switch enabledSwitch;
-                                        private LinearLayout bgThumbs;
-                                            private SeekBar bgPos;
-                                                private TextView notifAccess;
-                                                
-                                                    @Override
-                                                        protected void onCreate(Bundle b) {
-                                                                super.onCreate(b);
-                                                                        conf = Settings.conf(this);
-                                                                                Starter.writeScript(this);
-                                                                                        build();
-                                                                                            }
-                                                                                            
-                                                                                                @Override
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+
+    private Conf conf;
+    private boolean engineAlive;
+    private boolean busy;
+
+    private LinearLayout content;
+    private TextView status;
+    private Switch enabledSwitch;
+    private LinearLayout bgThumbs;
+    private SeekBar bgPos;
+    private TextView notifAccess;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        conf = Settings.conf(this);
+        Starter.writeScript(this);
+        build();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         conf = Settings.conf(this);
