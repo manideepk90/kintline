@@ -32,9 +32,6 @@ public final class Settings {
             "torch", "playpause", "volup", "voldown", "lock"};
     private static final String DEFAULT_BUTTONS = "back,home,recents,notifications,torch,playpause,screenshot,lock";
 
-    /** Line green, paper white, signal orange, amber, ice blue, alarm red. */
-    public static final int[] ACCENTS = {0xFF39FF5A, 0xFFEDEDED, 0xFFFF6B1A, 0xFFFFC23D, 0xFF5CD6FF, 0xFFFF3B30};
-
     public static File dir(Context c) {
         File d = c.getExternalFilesDir(null);
         if (d == null) d = new File(Conf.DEFAULT_DIR);
@@ -80,6 +77,26 @@ public final class Settings {
     public static void setButtons(Context c, List<String> buttons) {
         prefs(c).edit().putString("buttons", String.join(",", buttons)).apply();
     }
+
+    // Independent content sizing: these values scale drawn glyphs/text only, never widget bounds.
+    private static float contentScale(Context c, String key) {
+        return Math.max(0.60f, Math.min(1.60f, prefs(c).getFloat(key, 1f)));
+    }
+    private static void setContentScale(Context c, String key, float scale) {
+        prefs(c).edit().putFloat(key, Math.max(0.60f, Math.min(1.60f, scale))).apply();
+    }
+    public static float iconScale(Context c) { return contentScale(c, "content_icon_scale"); }
+    public static void setIconScale(Context c, float v) { setContentScale(c, "content_icon_scale", v); }
+    public static float clockTextScale(Context c) { return contentScale(c, "content_clock_text_scale"); }
+    public static void setClockTextScale(Context c, float v) { setContentScale(c, "content_clock_text_scale", v); }
+    public static float batteryTextScale(Context c) { return contentScale(c, "content_battery_text_scale"); }
+    public static void setBatteryTextScale(Context c, float v) { setContentScale(c, "content_battery_text_scale", v); }
+    public static float notificationTextScale(Context c) { return contentScale(c, "content_notification_text_scale"); }
+    public static void setNotificationTextScale(Context c, float v) { setContentScale(c, "content_notification_text_scale", v); }
+    public static float musicTitleScale(Context c) { return contentScale(c, "content_music_title_scale"); }
+    public static void setMusicTitleScale(Context c, float v) { setContentScale(c, "content_music_title_scale", v); }
+    public static float musicArtistScale(Context c) { return contentScale(c, "content_music_artist_scale"); }
+    public static void setMusicArtistScale(Context c, float v) { setContentScale(c, "content_music_artist_scale", v); }
 
     /** Whether the strip shows messages (the Messages block is on it). */
     public static boolean showNotifications(Context c) {
