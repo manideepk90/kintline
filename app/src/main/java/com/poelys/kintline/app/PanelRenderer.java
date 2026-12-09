@@ -82,8 +82,9 @@ final class PanelRenderer {
     private String bgKey = "";
     /** A video plays under the panel (drawn by the engine): leave its area see-through, only darkened. */
     boolean videoUnder;
-    /** Uniform multiplier for every widget visual. */
-    float widgetScale = 1f;
+    // Per-element multipliers. They affect paint/glyph dimensions only, not block geometry.
+    float iconScale = 1f, clockTextScale = 1f, batteryTextScale = 1f;
+    float notificationTextScale = 1f, musicTitleScale = 1f, musicArtistScale = 1f;
 
     final List<Hit> hits = new ArrayList<>();
 
@@ -416,10 +417,7 @@ final class PanelRenderer {
             blockRects.add(r);
             if (to - pos > 1) {
                 currentBlock = i;
-                // Scale each widget as a whole so glyphs, icons and labels remain consistent.
-                c.save(); c.clipRect(r); c.scale(widgetScale, widgetScale, r.centerX(), r.centerY());
                 block(c, id, r, v, listScale);
-                c.restore();
                 if (editing) editFrame(c, id, i, r, v, s);
             }
             pos += l + gap;
@@ -550,12 +548,12 @@ final class PanelRenderer {
         String hh = String.format(Locale.US, "%02d", hour), mm = String.format(Locale.US, "%02d", now.get(Calendar.MINUTE));
         int unlit = (accent & 0x00FFFFFF) | 0x1A000000;
         if (v) {
-            float pitch = clockPitch(r.width(), true);
+            float pitch = clockPitch(r.width(), true) * clockTextScale;
             float x = r.left + (r.width() - DotFont.cols("00") * pitch) / 2;
             DotFont.draw(c, hh, x, r.top, pitch, accent, unlit);
             DotFont.draw(c, mm, x, r.top + pitch * (DotFont.ROWS + 1.5f), pitch, accent, unlit);
         } else {
-            float pitch = clockPitch(r.height(), false);
+            float pitch = clockPitch(r.height(), false) * clockTextScale;
             DotFont.draw(c, hh + ":" + mm, r.left, r.top + r.height() * 0.18f, pitch, accent, unlit);
         }
     }
@@ -579,7 +577,7 @@ final class PanelRenderer {
         if (battery < 0) return;
         String label = (charging ? "+" : "") + battery + "%";
         if (!v) {
-            TextPaint tp = text(r.height() * 0.2f, MID, false);
+            TextPaint tp = text(r.height() * 0.2f * batteryTextScale, MID, false);
             tp.setTextAlign(Paint.Align.LEFT);
             c.drawText(label, r.left, r.centerY() + tp.getTextSize() * 0.35f, tp);
             return;
@@ -593,7 +591,7 @@ final class PanelRenderer {
             p.setColor(i < lit ? (battery <= 15 && !charging ? 0xFFFF5A5A : FG) : DIM);
             c.drawCircle(r.left + pad + col * bp + bp / 2, r.top + row * bp + bp / 2, bp * 0.3f, p);
         }
-        TextPaint bt = text(s * 0.15f, MID, false);
+        TextPaint bt = text(s * 0.15f * batteryTextScale, MID, false);
         c.drawText(label, r.centerX(), r.top + bp * 2.4f + bt.getTextSize(), bt);
     }
 
@@ -609,12 +607,12 @@ final class PanelRenderer {
         for (int i = 0; i < Math.min(max, notifications.size()); i++) {
             NotifListener.Item n = notifications.get(i);
             RectF ir = v ? new RectF(r.left, pos, r.right, pos + ic) : new RectF(pos, r.top, pos + ic, r.bottom);
-            icon(c, n, ir, s * (v ? 0.31f : 0.34f), "notif:" + n.key);
+            icon(c, n, ir, s * (v ? 0.31f : 0.34f) * iconScale, "notif:" + n.key);
             pos += ic;
         }
         int extra = notifications.size() - max;
         if (extra > 0) {
-            TextPaint et = text(s * 0.14f, MID, false);
+            TextPaint et = text(s * 0.14f * notificationTextScale, MID, false);
             if (v) {
                 c.drawText("+" + extra, r.centerX(), pos + et.getTextSize(), et);
                 pos += et.getTextSize() * 1.6f;
@@ -629,9 +627,9 @@ final class PanelRenderer {
         if (t == null) return;
         if (v && r.bottom - pos > s * 1.2f) {
             verticalText(c, new RectF(r.left, pos, r.right, r.bottom), t.title.isEmpty() ? t.text : t.title,
-                    t.title.isEmpty() ? "" : t.text, "ticker");
+                    t.title.isEmpty() ? "" : t.text, "ticker", notificationTextScale, notificationTextScale);
         } else if (!v && r.right - pos > s * 2) {
-            horizontalText(c, new RectF(pos, r.top, r.right, r.bottom), t.title, t.text, "ticker");
+            horizontalText(c, new RectF(pos, r.top, r.right, r.bottom), t.title, t.text, "ticker", notificationTextScale, notificationTextScale);
         }
     }
 
@@ -648,7 +646,7 @@ final class PanelRenderer {
             float cell = s * 0.86f, by = r.bottom - cell * 3;
             transport(c, new RectF(r.left, by, r.right, r.bottom), true, playing);
             RectF t = new RectF(r.left, art.bottom + s * 0.15f, r.right, by - s * 0.1f);
-            if (t.height() > s * 0.8f) verticalText(c, t, title, sub, "media:open");
+            if (t.height() > s * 0.8f) verticalText(c, t, title, sub, "media:open", musicTitleScale, musicArtistScale);
         } else {
             float s = r.height(), side = s * 0.8f;
             RectF art = new RectF(r.left, r.centerY() - side / 2, r.left + side, r.centerY() + side / 2);
@@ -657,7 +655,7 @@ final class PanelRenderer {
             float cell = s * 0.9f, bx = r.right - cell * 3;
             transport(c, new RectF(bx, r.top, r.right, r.bottom), false, playing);
             RectF t = new RectF(art.right + s * 0.2f, r.top, bx - s * 0.1f, r.bottom);
-            if (t.width() > s) horizontalText(c, t, title, sub, "media:open");
+            if (t.width() > s) horizontalText(c, t, title, sub, "media:open", musicTitleScale, musicArtistScale);
         }
     }
 
@@ -697,7 +695,7 @@ final class PanelRenderer {
                 p.setColor(accent);
                 c.drawCircle(cr.centerX(), cr.centerY(), side * 0.36f, p);
             }
-            Glyphs.draw(c, glyphs[i], cr.centerX(), cr.centerY(), side * (i == 1 ? 0.3f : 0.32f),
+            Glyphs.draw(c, glyphs[i], cr.centerX(), cr.centerY(), side * (i == 1 ? 0.3f : 0.32f) * iconScale,
                     i == 1 || down ? accent : FG, i == 1);
             hits.add(new Hit(cr, ids[i]));
         }
@@ -721,7 +719,7 @@ final class PanelRenderer {
             }
             float side = Math.min(cr.width(), cr.height());
             switch (kind) {
-                case "apps": app(c, apps.get(i), cr, side * 0.58f); break;
+                case "apps": app(c, apps.get(i), cr, side * 0.58f * iconScale); break;
                 case "tiles": tile(c, tiles.get(i), cr); break;
                 default: button(c, buttons.get(i), cr, side * 0.42f);
             }
@@ -741,7 +739,7 @@ final class PanelRenderer {
         boolean down = id.equals(pressed);
         boolean active = id.equals("torch") && torchOn;
         pressedDisc(c, r, id);
-        Glyphs.draw(c, id, r.centerX(), r.centerY(), size, down || active ? accent : FG, active);
+        Glyphs.draw(c, id, r.centerX(), r.centerY(), size * iconScale, down || active ? accent : FG, active);
         hits.add(new Hit(r, id));
     }
 
@@ -777,7 +775,7 @@ final class PanelRenderer {
             p.setColor(accent);
             c.drawRoundRect(box, side * 0.06f, side * 0.06f, p);
         }
-        Glyphs.draw(c, id, r.centerX(), r.centerY() - side * 0.08f, side * 0.34f, on || down ? accent : MID, on && id.equals("torch"));
+        Glyphs.draw(c, id, r.centerX(), r.centerY() - side * 0.08f, side * 0.34f * iconScale, on || down ? accent : MID, on && id.equals("torch"));
         TextPaint tp = text(side * 0.12f, on ? accent : 0x80FFFFFF, false);
         c.drawText(Glyphs.tag(id), r.centerX(), r.centerY() + side * 0.3f, tp);
         hits.add(new Hit(r, hit));
@@ -807,14 +805,17 @@ final class PanelRenderer {
     }
 
     /** Two lines of text across the strip, each running bottom-to-top. */
-    private void verticalText(Canvas c, RectF r, String first, String second, String hitId) {
+    private void verticalText(Canvas c, RectF r, String first, String second, String hitId,
+                              float firstScale, float secondScale) {
         boolean down = hitId.equals(pressed);
-        TextPaint tp = text(r.width() * 0.2f, down ? accent : FG, false);
+        TextPaint tp = text(r.width() * 0.2f * firstScale, down ? accent : FG, false);
         tp.setTextAlign(Paint.Align.LEFT);
+        TextPaint dim = text(r.width() * 0.2f * secondScale, down ? accent : MID, false);
+        dim.setTextAlign(Paint.Align.LEFT);
         float len = r.height() - r.width() * 0.2f;
         String l1, l2;
         if (second == null || second.isEmpty()) {
-            // One long text: wrap it onto the second line.
+            // One long text: wrap it onto the second line using the first field's own size.
             String all = TextUtils.ellipsize(first.replace('\n', ' '), tp, len * 2, TextUtils.TruncateAt.END).toString();
             int cut = tp.breakText(all, true, len, null);
             l1 = all.substring(0, cut);
@@ -826,28 +827,29 @@ final class PanelRenderer {
         c.save();
         c.translate(r.centerX(), r.bottom);
         c.rotate(-90);
-        float lh = tp.getTextSize() * 1.15f;
-        float base = l2.isEmpty() ? tp.getTextSize() * 0.35f : -lh * 0.15f;
+        float lineGap = Math.max(tp.getTextSize(), dim.getTextSize()) * 1.15f;
+        float base = l2.isEmpty() ? tp.getTextSize() * 0.35f : -lineGap * 0.15f;
         c.drawText(l1, 0, base, tp);
         if (!l2.isEmpty()) {
-            TextPaint dim = new TextPaint(tp);
-            dim.setColor(down ? accent : MID);
-            c.drawText(TextUtils.ellipsize(l2, dim, len, TextUtils.TruncateAt.END).toString(), 0, base + lh, dim);
+            c.drawText(TextUtils.ellipsize(l2, dim, len, TextUtils.TruncateAt.END).toString(), 0,
+                    base + lineGap, dim);
         }
         c.restore();
         hits.add(new Hit(r, hitId));
     }
 
-    private void horizontalText(Canvas c, RectF r, String first, String second, String hitId) {
+    private void horizontalText(Canvas c, RectF r, String first, String second, String hitId,
+                                float firstScale, float secondScale) {
         boolean down = hitId.equals(pressed);
-        TextPaint tp = text(r.height() * 0.22f, down ? accent : FG, false);
+        TextPaint tp = text(r.height() * 0.22f * firstScale, down ? accent : FG, false);
         tp.setTextAlign(Paint.Align.LEFT);
-        TextPaint dim = new TextPaint(tp);
-        dim.setColor(down ? accent : MID);
+        TextPaint dim = text(r.height() * 0.22f * secondScale, down ? accent : MID, false);
+        dim.setTextAlign(Paint.Align.LEFT);
         String a = TextUtils.ellipsize(first == null ? "" : first, tp, r.width(), TextUtils.TruncateAt.END).toString();
         String b = TextUtils.ellipsize(second == null ? "" : second.replace('\n', ' '), dim, r.width(), TextUtils.TruncateAt.END).toString();
-        c.drawText(a, r.left, r.centerY() - tp.getTextSize() * 0.15f, tp);
-        c.drawText(b, r.left, r.centerY() + tp.getTextSize() * 1.05f, dim);
+        float gap = Math.max(tp.getTextSize(), dim.getTextSize());
+        c.drawText(a, r.left, r.centerY() - gap * 0.55f, tp);
+        c.drawText(b, r.left, r.centerY() + gap * 0.75f, dim);
         hits.add(new Hit(r, hitId));
     }
 

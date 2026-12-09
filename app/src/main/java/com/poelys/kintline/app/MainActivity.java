@@ -133,7 +133,7 @@ public final class MainActivity extends Activity {
         header();
         statusCard();
         stripCard();
-        widgetSizeCard();
+        contentSizeCard();
         backgroundCard();
         colourCard();
         messagesCard();
@@ -283,19 +283,34 @@ public final class MainActivity extends Activity {
         c.addView(note);
     }
 
-    /** One setting controls all widget visuals, avoiding inconsistent per-widget size controls. */
-    private void widgetSizeCard() {
-        LinearLayout c = section("Widget size");
-        float scale = Settings.widgetScale(this);
-        TextView value = Ui.body(this, "Icons, glyphs and labels · " + Math.round(scale * 100) + "%");
-        c.addView(value);
-        c.addView(slider(Math.round((scale - 0.75f) * 100), 60, v -> {
-            float next = 0.75f + v / 100f;
-            Settings.setWidgetScale(this, next);
-            value.setText("Icons, glyphs and labels · " + Math.round(next * 100) + "%");
-            PanelService.refresh(this);
-        }, null));
-        c.addView(Ui.body(this, "The same multiplier is applied to every widget on the edge."));
+    /**
+     * Each slider changes only the corresponding drawn icon or text field. The strip block
+     * rectangles, touch targets and layout measurements remain unchanged.
+     */
+    private void contentSizeCard() {
+        LinearLayout c = section("Icon & text sizes");
+        c.addView(Ui.body(this, "Adjust individual contents without resizing their widget blocks. 100% is the default size."));
+        addContentSize(c, "Icons & buttons", Settings.iconScale(this), Settings::setIconScale);
+        addContentSize(c, "Clock", Settings.clockTextScale(this), Settings::setClockTextScale);
+        addContentSize(c, "Battery percentage", Settings.batteryTextScale(this), Settings::setBatteryTextScale);
+        addContentSize(c, "Notification text", Settings.notificationTextScale(this), Settings::setNotificationTextScale);
+        addContentSize(c, "Music title", Settings.musicTitleScale(this), Settings::setMusicTitleScale);
+        addContentSize(c, "Music artist", Settings.musicArtistScale(this), Settings::setMusicArtistScale);
+    }
+
+    private interface ScaleSetter { void set(android.content.Context context, float value); }
+
+    private void addContentSize(LinearLayout parent, String label, float initial, ScaleSetter setter) {
+        TextView value = Ui.label(this, label + " · " + Math.round(initial * 100) + "%");
+        value.setPadding(0, Ui.dp(this, 12), 0, 0);
+        parent.addView(value);
+        // 0..100 maps to 60..160%; the persisted value is independent for each field.
+        SeekBar bar = slider(Math.round((initial - 0.60f) * 100), 100, progress -> {
+            float scale = 0.60f + progress / 100f;
+            setter.set(this, scale);
+            value.setText(label + " · " + Math.round(scale * 100) + "%");
+        }, progress -> PanelService.refresh(this));
+        parent.addView(bar);
     }
 
     /** The accent colour: the clock, the lit dots and what is on. */

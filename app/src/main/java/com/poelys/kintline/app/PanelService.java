@@ -271,11 +271,17 @@ public final class PanelService extends Service implements EngineLink.Listener, 
     private void loadSettings() {
         conf = Settings.conf(this);
         renderer.accent = conf.accent;
-        renderer.widgetScale = Settings.widgetScale(this);
         renderer.blocks = Settings.blocks(this);
         renderer.buttons = Settings.buttons(this);
         renderer.tiles = Settings.tiles(this);
         renderer.use24h = Settings.use24h(this);
+        // Apply per-element sizes; block bounds and touch areas are intentionally untouched.
+        renderer.iconScale = Settings.iconScale(this);
+        renderer.clockTextScale = Settings.clockTextScale(this);
+        renderer.batteryTextScale = Settings.batteryTextScale(this);
+        renderer.notificationTextScale = Settings.notificationTextScale(this);
+        renderer.musicTitleScale = Settings.musicTitleScale(this);
+        renderer.musicArtistScale = Settings.musicArtistScale(this);
         if (renderer.selected >= renderer.blocks.size()) renderer.selected = -1;
         if (renderer.blocks.contains("apps")) loadApps();
         if (renderer.blocks.contains("player")) mediaWatch.start();
