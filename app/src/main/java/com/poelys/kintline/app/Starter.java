@@ -81,13 +81,13 @@ public final class Starter {
      */
     public static String stopWithRoot() {
         String command = "PIDS=$(pidof kintline_engine); "
-                + "if [ -z \\"$PIDS\\" ]; then "
+                + "if [ -z \"$PIDS\" ]; then "
                 + "if [ -f /data/local/tmp/kintline-undo.sh ]; then "
                 + "sh /data/local/tmp/kintline-undo.sh && rm -f /data/local/tmp/kintline-undo.sh; "
                 + "fi; echo 'Engine is not running'; exit 0; fi; "
                 + "kill -TERM $PIDS 2>/dev/null; sleep 2; "
                 + "PIDS=$(pidof kintline_engine); "
-                + "if [ -n \\"$PIDS\\" ]; then "
+                + "if [ -n \"$PIDS\" ]; then "
                 + "if [ -f /data/local/tmp/kintline-undo.sh ]; then "
                 + "sh /data/local/tmp/kintline-undo.sh; rm -f /data/local/tmp/kintline-undo.sh; fi; "
                 + "kill -KILL $PIDS 2>/dev/null; "
