@@ -271,6 +271,7 @@ public final class PanelService extends Service implements EngineLink.Listener, 
     private void loadSettings() {
         conf = Settings.conf(this);
         renderer.accent = conf.accent;
+        renderer.widgetScale = Settings.widgetScale(this);
         renderer.blocks = Settings.blocks(this);
         renderer.buttons = Settings.buttons(this);
         renderer.tiles = Settings.tiles(this);

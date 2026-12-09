@@ -133,6 +133,7 @@ public final class MainActivity extends Activity {
         header();
         statusCard();
         stripCard();
+        widgetSizeCard();
         backgroundCard();
         colourCard();
         messagesCard();
@@ -280,6 +281,21 @@ public final class MainActivity extends Activity {
                 + "No pictures, video or buttons, and no message text. It changes only when something on it does.");
         note.setTextSize(12);
         c.addView(note);
+    }
+
+    /** One setting controls all widget visuals, avoiding inconsistent per-widget size controls. */
+    private void widgetSizeCard() {
+        LinearLayout c = section("Widget size");
+        float scale = Settings.widgetScale(this);
+        TextView value = Ui.body(this, "Icons, glyphs and labels · " + Math.round(scale * 100) + "%");
+        c.addView(value);
+        c.addView(slider(Math.round((scale - 0.75f) * 100), 60, v -> {
+            float next = 0.75f + v / 100f;
+            Settings.setWidgetScale(this, next);
+            value.setText("Icons, glyphs and labels · " + Math.round(next * 100) + "%");
+            PanelService.refresh(this);
+        }, null));
+        c.addView(Ui.body(this, "The same multiplier is applied to every widget on the edge."));
     }
 
     /** The accent colour: the clock, the lit dots and what is on. */

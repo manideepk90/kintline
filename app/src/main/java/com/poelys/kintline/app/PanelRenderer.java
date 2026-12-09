@@ -82,6 +82,8 @@ final class PanelRenderer {
     private String bgKey = "";
     /** A video plays under the panel (drawn by the engine): leave its area see-through, only darkened. */
     boolean videoUnder;
+    /** Uniform multiplier for every widget visual. */
+    float widgetScale = 1f;
 
     final List<Hit> hits = new ArrayList<>();
 
@@ -414,7 +416,10 @@ final class PanelRenderer {
             blockRects.add(r);
             if (to - pos > 1) {
                 currentBlock = i;
+                // Scale each widget as a whole so glyphs, icons and labels remain consistent.
+                c.save(); c.clipRect(r); c.scale(widgetScale, widgetScale, r.centerX(), r.centerY());
                 block(c, id, r, v, listScale);
+                c.restore();
                 if (editing) editFrame(c, id, i, r, v, s);
             }
             pos += l + gap;

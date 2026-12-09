@@ -35,6 +35,13 @@ public final class Settings {
     /** Line green, paper white, signal orange, amber, ice blue, alarm red. */
     public static final int[] ACCENTS = {0xFF39FF5A, 0xFFEDEDED, 0xFFFF6B1A, 0xFFFFC23D, 0xFF5CD6FF, 0xFFFF3B30};
 
+    // Added so one persisted preference controls the scale of every strip widget.
+    /** Shared multiplier keeps every strip widget at a consistent visual scale. */
+    public static float widgetScale(Context c) { return prefs(c).getFloat("widget_scale", 1f); }
+    public static void setWidgetScale(Context c, float scale) {
+        prefs(c).edit().putFloat("widget_scale", Math.max(0.75f, Math.min(1.35f, scale))).apply();
+    }
+
     public static File dir(Context c) {
         File d = c.getExternalFilesDir(null);
         if (d == null) d = new File(Conf.DEFAULT_DIR);
