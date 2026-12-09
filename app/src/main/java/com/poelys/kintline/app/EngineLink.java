@@ -3,6 +3,8 @@
 
 package com.poelys.kintline.app;
 
+import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -14,11 +16,8 @@ import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 
-/** The app's end of the 127.0.0.1 connection to the engine. Reconnects on its own. */
+/** The app's end of the local unix-domain connection to the engine. Reconnects on its own. */
 public final class EngineLink {
     public interface Listener {
         default void onEngine(boolean connected) {}
@@ -46,7 +45,7 @@ public final class EngineLink {
     /** Protocol of the engine we are talking to (see {@link Proto#PROTOCOL}); 1 until it says. */
     private volatile int engineProtocol = 1;
     private volatile DataOutputStream out;
-    private volatile Socket socket;
+    private volatile LocalSocket socket;
     private volatile boolean connected;
 
     public EngineLink(Conf conf, Listener listener) {
@@ -63,9 +62,8 @@ public final class EngineLink {
 
     private void loop() {
         while (running) {
-            try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), conf.port), 800);
-                s.setTcpNoDelay(true);
+            try (LocalSocket s = new LocalSocket()) {
+                s.connect(new LocalSocketAddress(Conf.socketName(conf.port), LocalSocketAddress.Namespace.ABSTRACT));
                 socket = s;
                 DataOutputStream o = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 1 << 16));
                 o.writeByte(Proto.HELLO);
@@ -170,7 +168,7 @@ public final class EngineLink {
 
     public void close() {
         running = false;
-        Socket s = socket;
+        LocalSocket s = socket;
         if (s != null) {
             try {
                 s.close();
@@ -181,8 +179,8 @@ public final class EngineLink {
 
     /** Connect, send one command, disconnect. Blocking; returns whether an engine answered. */
     public static boolean oneShot(Conf conf, byte type) {
-        try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), conf.port), 500);
+        try (LocalSocket s = new LocalSocket()) {
+            s.connect(new LocalSocketAddress(Conf.socketName(conf.port), LocalSocketAddress.Namespace.ABSTRACT));
             DataOutputStream o = new DataOutputStream(s.getOutputStream());
             o.writeByte(Proto.HELLO);
             o.writeUTF(conf.token);
@@ -197,8 +195,8 @@ public final class EngineLink {
 
     /** Is an engine listening right now? */
     public static boolean alive(Conf conf) {
-        try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), conf.port), 300);
+        try (LocalSocket s = new LocalSocket()) {
+            s.connect(new LocalSocketAddress(Conf.socketName(conf.port), LocalSocketAddress.Namespace.ABSTRACT));
             return true;
         } catch (IOException e) {
             return false;

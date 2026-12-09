@@ -142,8 +142,10 @@ Kintline collects **nothing**: no accounts, analytics, crash reporting, ads or t
 cloud backup (backup is turned off). Notifications are shown on the strip and held in memory only.
 Pictures and videos are copied into Kintline's own folder on the phone.
 
-The app has the `INTERNET` permission because Android requires it for *any* socket. Kintline uses
-it for one thing only: talking to its own engine at `127.0.0.1`, inside the phone. See
+~~The app has the `INTERNET` permission because Android requires it for *any* socket. Kintline uses
+it for one thing only: talking to its own engine at `127.0.0.1`, inside the phone.~~
+The app no longer needs `INTERNET` permission, as it is using Local Unix Socket Domain. The issue of live internet speed meters reading constant high speed is also resolved with this.
+See
 [PRIVACY.md](PRIVACY.md).
 
 ---

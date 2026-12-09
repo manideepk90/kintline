@@ -8,15 +8,16 @@ import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
+import android.net.LocalServerSocket;
+import android.net.LocalSocket;
+
+import com.poelys.kintline.shared.Conf;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.poelys.kintline.shared.Proto;
 
-/** The app's connection: 127.0.0.1 only, and the first message must carry the shared token. */
+/** The app's local Unix-domain connection, the first message must carry the shared token. */
 final class Link extends Thread {
     interface Handler {
         String token();
@@ -33,7 +34,7 @@ final class Link extends Thread {
 
     private static final int MAX_FRAME = 64 * 1024 * 1024;
 
-    private final ServerSocket server;
+    private final LocalServerSocket server;
     private final Handler handler;
     /** Every authenticated connection: the app's panel service plus short-lived command senders. */
     private final List<DataOutputStream> clients = new CopyOnWriteArrayList<>();
@@ -42,15 +43,14 @@ final class Link extends Thread {
         super("link");
         setDaemon(true);
         this.handler = handler;
-        server = new ServerSocket(port, 8, InetAddress.getByName("127.0.0.1"));
-        server.setReuseAddress(true);
+        server = new LocalServerSocket(Conf.socketName(port));
     }
 
     @Override
     public void run() {
         while (!isInterrupted()) {
             try {
-                Socket s = server.accept();
+                LocalSocket s = server.accept();
                 Thread t = new Thread(() -> client(s), "link-client");
                 t.setDaemon(true);
                 t.start();
@@ -60,11 +60,9 @@ final class Link extends Thread {
         }
     }
 
-    private void client(Socket s) {
+    private void client(LocalSocket s) {
         DataOutputStream o = null;
-        try (Socket sock = s) {
-            sock.setTcpNoDelay(true);
-            sock.setSoTimeout(0);
+        try (LocalSocket sock = s) {
             DataInputStream in = new DataInputStream(new BufferedInputStream(sock.getInputStream(), 1 << 16));
             String token = handler.token();
             if (in.readByte() != Proto.HELLO || token.isEmpty() || !in.readUTF().equals(token)) {

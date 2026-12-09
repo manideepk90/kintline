@@ -4,8 +4,8 @@
 package com.poelys.kintline.engine;
 
 import java.io.File;
-import java.net.InetAddress;
-import java.net.Socket;
+import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
 
 import com.poelys.kintline.shared.Conf;
 
@@ -44,7 +44,8 @@ public final class Main {
     }
 
     private static boolean alreadyRunning(int port) {
-        try (Socket s = new Socket(InetAddress.getByName("127.0.0.1"), port)) {
+        try (LocalSocket s = new LocalSocket()) {
+            s.connect(new LocalSocketAddress(Conf.socketName(port), LocalSocketAddress.Namespace.ABSTRACT));
             return true;
         } catch (Exception e) {
             return false;

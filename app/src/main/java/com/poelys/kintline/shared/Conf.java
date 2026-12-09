@@ -31,6 +31,11 @@ public final class Conf {
 
     public String token = "";
     public int port = 47474;
+
+    /** Shared abstract Unix-domain socket name used by the app and its engine. */
+    public static String socketName(int port) {
+        return "kintline_" + port;
+    }
     public String edge = EDGE_LEFT;
     /** Strip thickness in pixels, measured when the panel was {@link #ref} pixels across. */
     public int strip = 0;
