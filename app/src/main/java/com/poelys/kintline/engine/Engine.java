@@ -1025,7 +1025,10 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
                 } else if (a.startsWith(Proto.A_LAUNCH)) {
                     String pkg = a.substring(Proto.A_LAUNCH.length());
                     if (pkg.matches("[A-Za-z0-9_.]+")) {
-                        Sys.execAsync("monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1");
+                        Sys.execAsync("sh", "-c",
+                                "state=$(settings get system accelerometer_rotation); " +
+                                "monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1; " +
+                                "sleep 2; settings put system accelerometer_rotation \"$state\"");
                     }
                 } else {
                     Log.w("unknown action " + a);
