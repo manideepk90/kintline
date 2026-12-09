@@ -585,9 +585,9 @@ final class PanelRenderer {
             c.drawText(label, r.left, r.centerY() + tp.getTextSize() * 0.35f, tp);
             return;
         }
-        /*// A 2 x 5 grid of dots, bottom row first, then the number.
+        // A 2 x 5 grid of dots, bottom row first, then the number.
         float s = r.width(), pad = s * 0.12f, bp = batteryPitch(s);
-        int lit = Math.round(battery / 10f);
+        /*int lit = Math.round(battery / 10f);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         for (int i = 0; i < 10; i++) {
             int col = i % 5, row = 1 - i / 5;
