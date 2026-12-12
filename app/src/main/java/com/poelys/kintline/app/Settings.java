@@ -32,6 +32,9 @@ public final class Settings {
             "torch", "playpause", "volup", "voldown", "lock"};
     private static final String DEFAULT_BUTTONS = "back,home,recents,notifications,torch,playpause,screenshot,lock";
 
+    /** Line green, paper white, signal orange, amber, ice blue, alarm red. */
+    public static final int[] ACCENTS = {0xFF39FF5A, 0xFFEDEDED, 0xFFFF6B1A, 0xFFFFC23D, 0xFF5CD6FF, 0xFFFF3B30};
+
     public static File dir(Context c) {
         File d = c.getExternalFilesDir(null);
         if (d == null) d = new File(Conf.DEFAULT_DIR);
@@ -78,13 +81,16 @@ public final class Settings {
         prefs(c).edit().putString("buttons", String.join(",", buttons)).apply();
     }
 
-    // Independent content sizing: these values scale drawn glyphs/text only, never widget bounds.
+    // Per-element sizes (1 = the default look), each 60..160%. They change only how big that
+    // element is drawn on the strip.
     private static float contentScale(Context c, String key) {
         return Math.max(0.60f, Math.min(1.60f, prefs(c).getFloat(key, 1f)));
     }
+
     private static void setContentScale(Context c, String key, float scale) {
         prefs(c).edit().putFloat(key, Math.max(0.60f, Math.min(1.60f, scale))).apply();
     }
+
     public static float iconScale(Context c) { return contentScale(c, "content_icon_scale"); }
     public static void setIconScale(Context c, float v) { setContentScale(c, "content_icon_scale", v); }
     public static float clockTextScale(Context c) { return contentScale(c, "content_clock_text_scale"); }

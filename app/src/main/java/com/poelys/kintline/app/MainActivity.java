@@ -11,9 +11,10 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Color;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.SweepGradient;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -43,6 +44,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.IntConsumer;
 
 /** Settings and status. Every change is saved to the shared config and the engine reloads it. */
 public final class MainActivity extends Activity {
@@ -135,7 +137,7 @@ public final class MainActivity extends Activity {
         header();
         statusCard();
         stripCard();
-        contentSizeCard();
+        sizesCard();
         backgroundCard();
         colourCard();
         messagesCard();
@@ -285,75 +287,112 @@ public final class MainActivity extends Activity {
         c.addView(note);
     }
 
-    /**
-     * Each slider changes only the corresponding drawn icon or text field. The strip block
-     * rectangles, touch targets and layout measurements remain unchanged.
-     */
-    private void contentSizeCard() {
-        LinearLayout c = section("Icon & text sizes");
-        c.addView(Ui.body(this, "Adjust individual contents without resizing their widget blocks. 100% is the default size."));
-        addContentSize(c, "Icons & buttons", Settings.iconScale(this), Settings::setIconScale);
-        addContentSize(c, "Clock", Settings.clockTextScale(this), Settings::setClockTextScale);
-        addContentSize(c, "Battery percentage", Settings.batteryTextScale(this), Settings::setBatteryTextScale);
-        addContentSize(c, "Notification text", Settings.notificationTextScale(this), Settings::setNotificationTextScale);
-        addContentSize(c, "Music title", Settings.musicTitleScale(this), Settings::setMusicTitleScale);
-        addContentSize(c, "Music artist", Settings.musicArtistScale(this), Settings::setMusicArtistScale);
-    }
-
-    private interface ScaleSetter { void set(android.content.Context context, float value); }
-
-    private void addContentSize(LinearLayout parent, String label, float initial, ScaleSetter setter) {
-        TextView value = Ui.label(this, label + " · " + Math.round(initial * 100) + "%");
-        value.setPadding(0, Ui.dp(this, 12), 0, 0);
-        parent.addView(value);
-        // 0..100 maps to 60..160%; the persisted value is independent for each field.
-        SeekBar bar = slider(Math.round((initial - 0.60f) * 100), 100, progress -> {
-            float scale = 0.60f + progress / 100f;
-            setter.set(this, scale);
-            value.setText(label + " · " + Math.round(scale * 100) + "%");
-        }, progress -> PanelService.refresh(this));
-        parent.addView(bar);
-    }
-
-    /** Replaces fixed swatches with a wheel so users can choose any accent hue. */
+    /** The accent colour: the clock, the lit dots and what is on. */
     private void colourCard() {
         LinearLayout c = section("Colour");
-        c.addView(Ui.body(this, "Choose any hue on the colour wheel; the strip updates to match."));
-        HueWheel wheel = new HueWheel(this, conf.accent, colour -> apply(k -> k.accent = colour));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 220), Ui.dp(this, 220));
-        lp.gravity = Gravity.CENTER_HORIZONTAL; lp.topMargin = Ui.dp(this, 12);
+        LinearLayout sw = Ui.row(this);
+        sw.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 4));
+        for (int col : Settings.ACCENTS) {
+            View d = new View(this);
+            d.setBackground(Ui.rect(col, col == conf.accent ? Ui.TEXT : Ui.EDGE, col == conf.accent ? 2 : 1, 2, this));
+            d.setOnClickListener(v -> {
+                apply(k -> k.accent = col);
+                build();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 32), Ui.dp(this, 32));
+            lp.rightMargin = Ui.dp(this, 10);
+            sw.addView(d, lp);
+        }
+        c.addView(sw);
+        c.addView(Ui.label(this, "Custom"));
+        HueWheel wheel = new HueWheel(this, conf.accent, col -> {
+            apply(k -> k.accent = col);
+            build();
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 168), Ui.dp(this, 168));
+        lp.topMargin = Ui.dp(this, 8);
+        lp.bottomMargin = Ui.dp(this, 4);
         c.addView(wheel, lp);
     }
 
-    /** Touch-selectable hue wheel replacing the limited fixed colour swatches. */
+    /**
+     * Any hue for the accent, next to the presets above. Dragging only previews the colour in the
+     * middle; it is saved (and the strip redrawn) when the finger lifts, not on every move.
+     */
     private static final class HueWheel extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.SweepGradient wheel;
-        private int selected;
-        private final java.util.function.IntConsumer changed;
-        HueWheel(android.content.Context context, int initial, java.util.function.IntConsumer changed) {
-            super(context); this.selected = initial; this.changed = changed;
-            wheel = new android.graphics.SweepGradient(0, 0, new int[] {
-                    0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF, 0xFFFF00FF, 0xFFFF0000}, null);
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        private final SweepGradient hues = new SweepGradient(0, 0, new int[] {
+                0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF, 0xFFFF00FF, 0xFFFF0000}, null);
+        private final IntConsumer chosen;
+        private int colour;
+
+        HueWheel(android.content.Context c, int initial, IntConsumer chosen) {
+            super(c);
+            this.colour = initial;
+            this.chosen = chosen;
         }
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float cx=getWidth()/2f, cy=getHeight()/2f, radius=Math.min(cx,cy)*0.88f;
-            canvas.save(); canvas.translate(cx,cy);
-            paint.setShader(wheel); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(radius*0.24f);
-            canvas.drawCircle(0,0,radius*0.82f,paint);
-            paint.setShader(null); paint.setStyle(Paint.Style.FILL); paint.setColor(selected);
-            canvas.drawCircle(0,0,radius*0.47f,paint);
-            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(Ui.dp(getContext(),3)); paint.setColor(Color.WHITE);
-            canvas.drawCircle(0,0,radius*0.47f,paint); canvas.restore();
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, radius = Math.min(cx, cy) * 0.94f;
+            c.save();
+            c.translate(cx, cy);
+            paint.setShader(hues);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(radius * 0.22f);
+            c.drawCircle(0, 0, radius * 0.87f, paint);
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(colour);
+            c.drawCircle(0, 0, radius * 0.48f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Ui.dp(getContext(), 1));
+            paint.setColor(Ui.EDGE);
+            c.drawCircle(0, 0, radius * 0.48f, paint);
+            c.restore();
         }
-        @Override public boolean onTouchEvent(android.view.MotionEvent event) {
-            if(event.getAction()!=android.view.MotionEvent.ACTION_DOWN && event.getAction()!=android.view.MotionEvent.ACTION_MOVE) return true;
-            float dx=event.getX()-getWidth()/2f, dy=event.getY()-getHeight()/2f;
-            float hue=((float)Math.toDegrees(Math.atan2(dy,dx))+360f)%360f;
-            selected=Color.HSVToColor(new float[]{hue,0.82f,1f}); changed.accept(selected); invalidate(); return true;
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent e) {
+            int a = e.getActionMasked();
+            if (a == android.view.MotionEvent.ACTION_CANCEL) return true;
+            getParent().requestDisallowInterceptTouchEvent(true); // keep the page from scrolling
+            float dx = e.getX() - getWidth() / 2f, dy = e.getY() - getHeight() / 2f;
+            float hue = ((float) Math.toDegrees(Math.atan2(dy, dx)) + 360f) % 360f;
+            colour = Color.HSVToColor(new float[] {hue, 0.82f, 1f});
+            invalidate();
+            if (a == android.view.MotionEvent.ACTION_UP) chosen.accept(colour);
+            return true;
         }
+    }
+
+    /** How big each element is drawn on the strip; 100% is the default look. */
+    private void sizesCard() {
+        LinearLayout c = section("Sizes");
+        c.addView(Ui.body(this, "How big each part is drawn on the strip. 100% is the default."));
+        sizeSlider(c, "Icons and buttons", Settings.iconScale(this), Settings::setIconScale);
+        sizeSlider(c, "Clock", Settings.clockTextScale(this), Settings::setClockTextScale);
+        sizeSlider(c, "Battery", Settings.batteryTextScale(this), Settings::setBatteryTextScale);
+        sizeSlider(c, "Message text", Settings.notificationTextScale(this), Settings::setNotificationTextScale);
+        sizeSlider(c, "Music title", Settings.musicTitleScale(this), Settings::setMusicTitleScale);
+        sizeSlider(c, "Music artist", Settings.musicArtistScale(this), Settings::setMusicArtistScale);
+    }
+
+    private interface ScaleSetter {
+        void set(android.content.Context c, float scale);
+    }
+
+    private void sizeSlider(LinearLayout parent, String name, float initial, ScaleSetter setter) {
+        TextView label = Ui.label(this, name + " · " + Math.round(initial * 100) + "%");
+        label.setPadding(0, Ui.dp(this, 12), 0, 0);
+        parent.addView(label);
+        // 0..100 is 60..160%. Saved when the finger lifts, so dragging doesn't write on every move.
+        parent.addView(slider(Math.round((initial - 0.60f) * 100), 100,
+                v -> label.setText(name + " · " + (60 + v) + "%"),
+                v -> {
+                    setter.set(this, 0.60f + v / 100f);
+                    PanelService.refresh(this);
+                }));
     }
 
     private View stat(String label, String value) {

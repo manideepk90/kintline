@@ -266,7 +266,21 @@ public final class CustomizeActivity extends Activity implements PanelService.Ed
 
     private void clockOptions(LinearLayout c) {
         c.addView(Ui.body(this, "Hours over minutes, in dots. 12 or 24 hours follows your phone."));
-        c.addView(Ui.body(this, "Change the strip colour with the colour wheel in the main settings."));
+        c.addView(Ui.label(this, "Colour"));
+        LinearLayout sw = Ui.row(this);
+        sw.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 4));
+        for (int col : Settings.ACCENTS) {
+            View d = new View(this);
+            d.setBackground(Ui.rect(col, col == conf.accent ? Ui.TEXT : Ui.EDGE, col == conf.accent ? 2 : 1, 2, this));
+            d.setOnClickListener(v -> {
+                PanelService.changeConf(this, k -> k.accent = col);
+                build();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 32), Ui.dp(this, 32));
+            lp.rightMargin = Ui.dp(this, 10);
+            sw.addView(d, lp);
+        }
+        c.addView(sw);
     }
 
     private void accessOptions(LinearLayout c, String what) {
