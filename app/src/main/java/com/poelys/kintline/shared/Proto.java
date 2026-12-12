@@ -17,6 +17,13 @@ public final class Proto {
     public static final byte FRAME = 'F';
     /** Same as FRAME: the dim strip for the Always On Display. Sent only while GEOMETRY says aod. */
     public static final byte FRAME_AOD = 'D';
+    /**
+     * Protocol 3: only the rows that changed since the last FRAME or FRAME_ROWS on this connection.
+     * int width, int height (of the whole frame), int bands, then per band: int y, int rows,
+     * rows * width * 4 RGBA_8888 bytes. Most updates (the clock, a progress bar) touch a few rows,
+     * so this keeps the loopback traffic small (speed meters count it, issue #9).
+     */
+    public static final byte FRAME_ROWS = 'U';
     /** UTF action name, see {@link #A_BACK} and friends. */
     public static final byte ACTION = 'A';
     /** Undo the shift temporarily (calibration screen). */
@@ -31,9 +38,9 @@ public final class Proto {
     /**
      * What this build speaks. The engine runs from its own copy of the app, so after an app update
      * it can be older than the app: the app reads its VERSION and talks the engine's language.
-     * 1: no VERSION message. 2: VERSION, GEOMETRY ends with aod, FRAME_AOD.
+     * 1: no VERSION message. 2: VERSION, GEOMETRY ends with aod, FRAME_AOD. 3: FRAME_ROWS.
      */
-    public static final int PROTOCOL = 2;
+    public static final int PROTOCOL = 3;
 
     // engine -> app
     /** int protocol: the engine's first message (from protocol 2 on). */
@@ -69,8 +76,22 @@ public final class Proto {
     /** "record:" + seconds: film the panel, strip included, to /data/local/tmp/kintline-demo.mp4 (for demos). */
     public static final String A_RECORD = "record:";
     public static final String A_RECORD_STOP = "record-stop";
-    /** "launch:" + package name. */
+    /**
+     * "launch:" + package name, optionally + "@" + Android user id: the app in that user, such as a
+     * dual app (Samsung Dual Messenger is user 95) or a work profile. Without it, the current user.
+     */
     public static final String A_LAUNCH = "launch:";
+
+    public static String launch(String pkg, int user) {
+        return A_LAUNCH + pkg + (user >= 0 ? "@" + user : "");
+    }
+
+    /**
+     * "edgeswipe:off" while the strip is being edited, "edgeswipe:on" after: whether a swipe from a
+     * top or bottom strip toward the apps goes on as the system's edge swipe (protocol 3; the
+     * engine turns it back on when the app disconnects).
+     */
+    public static final String A_EDGE_SWIPE = "edgeswipe:";
     /** "qs:" + tile + ":on" or ":off": a quick setting the app may not change itself (see Engine.quickSetting). */
     public static final String A_QS = "qs:";
     /** Turn the screen on, so the strip can flash for a message that came in while it was off. */

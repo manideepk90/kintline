@@ -18,9 +18,11 @@ strip with a clock, battery, your notifications and quick buttons.
 
 - Works on the **whole OS**: home screen, apps, lock screen, notifications, keyboard.
 - **Left, right, top or bottom** edge, and one line or several lines side by side.
-- Taps line up exactly, and back swipes from the far edge still work.
+- Taps line up exactly, and back swipes from the far edge still work. With the strip along the
+  bottom (or top), a swipe that starts on the strip and heads for the apps is the usual home
+  swipe (or notification pull).
 - Strip background: **black, your pictures, or a vertical video** (cropped to fit, plays on wake).
-- Keyboard **Compact** (stays beside the strip) or **Full** (screen widens while you type).
+- Keyboard **Compact** (stays beside the strip) or **Full** (the keyboard spreads over the strip while you type, its keys a little wider; apps stay beside it).
 - **Safe by design.** Hold the power symbol on the strip to turn it off. The screen comes back by
   itself if Kintline stops, crashes or the phone shuts down.
 - **No data collection**, no network use, no ads, no third-party libraries.
@@ -162,10 +164,14 @@ user. So Kintline is split in two:
   - reads the touchscreen (read-only) to handle the strip's taps. It also replays the few gestures
     that start in the band Android's touch filter would drop, which keeps the far edge usable;
   - widens Android's back-swipe zone on the far edge to make up for that band;
+  - carries on a swipe from a top or bottom strip toward the apps as Android's edge swipe there
+    (home, or the notification shade), since Android never sees touches on the strip;
   - writes an undo file before each change, which the guardian script runs when the engine exits.
 - **The app** (`app/src/main/java/com/poelys/kintline/app`) is a normal app. It handles settings,
   calibration and drawing the strip's content (clock, notifications, buttons). It sends the
-  picture to the engine over `127.0.0.1` with a random per-install token.
+  picture to the engine over `127.0.0.1` with a random per-install token. After the first
+  picture it sends only the rows that changed, and nothing when nothing did, so the strip adds
+  very little to what network speed meters show (they count this local traffic too).
 
 `shared/` holds the config file format and the small wire protocol both sides use.
 
@@ -181,6 +187,12 @@ user. So Kintline is split in two:
   If it still feels hard, raise *Settings → Display → Navigation bar → Back sensitivity*.
 - **Strip looks wrong after changing screen resolution:** it rescales automatically. If not,
   turn the strip off and on.
+- **The strip shows but the screen doesn't narrow (realme, OPPO, OnePlus / ColorOS):** the
+  system refuses `wm size` until *Developer options → Disable permission monitoring* is on. The
+  engine log then says "the system refused to resize the screen".
+- **In-display fingerprint sensor:** Android draws the fingerprint icon (and an optical sensor's
+  light spot) inside the narrowed screen, so it sits beside the real sensor and fingerprint
+  unlock may fail. Use your PIN while the strip is on.
 - **Engine log:** `adb shell cat /data/local/tmp/kintline-engine.log`
 
 Tested on a Galaxy S23 Ultra (One UI, Android 17). Other phones with gestural navigation should

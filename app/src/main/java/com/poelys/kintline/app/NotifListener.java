@@ -26,6 +26,12 @@ public final class NotifListener extends NotificationListenerService {
     /** One notification as the panel shows it. */
     public static final class Item {
         public String key, pkg, title, text;
+        /**
+         * The Android user that posted it, when that is not this app's own user: e.g. 95 for a Samsung
+         * dual app, or a work profile. -1 for this user, so the launch message stays the plain form
+         * that every engine version understands.
+         */
+        public int user = -1;
         public Drawable icon;
         public long when;
     }
@@ -54,9 +60,15 @@ public final class NotifListener extends NotificationListenerService {
         return flat != null && flat.contains(new ComponentName(c, NotifListener.class).flattenToString());
     }
 
-    /** The app that posted a notification, or null if it is gone. */
-    public static String packageOf(String key) {
-        for (Item i : current) if (i.key.equals(key)) return i.pkg;
+    /** getUser() gives no public number; getUserId() is that number (0, or e.g. 95 for a dual app). */
+    @SuppressWarnings("deprecation")
+    private static int userOf(StatusBarNotification sbn) {
+        return sbn.getUserId();
+    }
+
+    /** A notification still showing, or null if it is gone. */
+    public static Item find(String key) {
+        for (Item i : current) if (i.key.equals(key)) return i;
         return null;
     }
 
@@ -135,6 +147,7 @@ public final class NotifListener extends NotificationListenerService {
                 Item it = new Item();
                 it.key = sbn.getKey();
                 it.pkg = sbn.getPackageName();
+                if (!sbn.getUser().equals(android.os.Process.myUserHandle())) it.user = userOf(sbn);
                 it.title = str(x.getCharSequence(Notification.EXTRA_TITLE));
                 CharSequence big = x.getCharSequence(Notification.EXTRA_BIG_TEXT);
                 it.text = str(big != null ? big : x.getCharSequence(Notification.EXTRA_TEXT));

@@ -310,7 +310,7 @@ public final class MainActivity extends Activity {
 
     private void keyboardCard() {
         LinearLayout c = section("Keyboard");
-        c.addView(Ui.body(this, "Compact keeps the keyboard beside the strip. Full widens the screen while you type."));
+        c.addView(Ui.body(this, "Compact keeps the keyboard beside the strip. Full spreads the keyboard over the strip while you type; your apps stay where they are."));
         c.addView(Ui.choices(this, new String[] {"Compact", "Full"}, Conf.KEYBOARD_FULL.equals(conf.keyboard) ? 1 : 0, conf.accent, i -> {
             apply(k -> k.keyboard = i == 1 ? Conf.KEYBOARD_FULL : Conf.KEYBOARD_COMPACT);
         }));
@@ -602,7 +602,7 @@ public final class MainActivity extends Activity {
             lamp = 0xFFFFC23D;
         } else if (g != null && !g.shiftOn) {
             head = "ENGINE ON · PAUSED";
-            s = "Full-width keyboard is up.";
+            s = "The strip is paused.";
             lamp = conf.accent;
         } else {
             head = "ENGINE ON · STRIP ON";

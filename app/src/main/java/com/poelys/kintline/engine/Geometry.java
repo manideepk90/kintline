@@ -106,11 +106,6 @@ final class Geometry {
                 new Rect(0, 0, ow, oh));
     }
 
-    /** Keyboard "full" mode: the same logical OS stretched over the whole panel. */
-    Proj stretched() {
-        return new Proj(rotation, new Rect(0, 0, ui.width(), ui.height()), new Rect(0, 0, ow, oh));
-    }
-
     /** Full-size OS squeezed into {@link #ui}: the first half of the switch-on animation. */
     Proj squeezed() {
         return new Proj(rotation, new Rect(0, 0, ow, oh), new Rect(ui));
@@ -132,10 +127,6 @@ final class Geometry {
             this.display = display;
         }
 
-        Proj lerp(Proj to, float t) {
-            return new Proj(to.rotation, mix(layerStack, to.layerStack, t), mix(display, to.display, t));
-        }
-
         /** Oriented display point -> logical (layer-stack) point under this projection. */
         float[] toLogical(float ox, float oy) {
             float sx = (float) layerStack.width() / display.width();
@@ -145,11 +136,6 @@ final class Geometry {
 
         boolean same(Proj o) {
             return o != null && rotation == o.rotation && layerStack.equals(o.layerStack) && display.equals(o.display);
-        }
-
-        private static Rect mix(Rect a, Rect b, float t) {
-            return new Rect(Math.round(a.left + (b.left - a.left) * t), Math.round(a.top + (b.top - a.top) * t),
-                    Math.round(a.right + (b.right - a.right) * t), Math.round(a.bottom + (b.bottom - a.bottom) * t));
         }
 
         @Override
