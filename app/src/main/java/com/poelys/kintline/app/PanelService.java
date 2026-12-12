@@ -246,7 +246,10 @@ public final class PanelService extends Service implements EngineLink.Listener, 
         PanelService s = instance;
         if (s == null) return;
         s.main.post(() -> {
+            boolean was = s.renderer.editing;
             s.renderer.editing = l != null;
+            // While editing, a block dragged off the strip is removed: not a swipe to the apps.
+            if (was != s.renderer.editing) s.link.action(Proto.A_EDGE_SWIPE + (s.renderer.editing ? "off" : "on"));
             s.renderer.selected = -1;
             s.renderer.dragBlock = -1;
             s.renderer.dragItem = -1;
@@ -513,6 +516,7 @@ public final class PanelService extends Service implements EngineLink.Listener, 
         if (connected) {
             lastConnected = SystemClock.uptimeMillis();
             link.action(hot ? Proto.A_THERMAL_HOT : Proto.A_THERMAL_OK);
+            if (renderer.editing) link.action(Proto.A_EDGE_SWIPE + "off");
         } else {
             lastGeometry = null;
             geo = null;
@@ -583,7 +587,7 @@ public final class PanelService extends Service implements EngineLink.Listener, 
     public void onNotifications(List<NotifListener.Item> items) {
         main.post(() -> {
             renderer.notifications = new ArrayList<>(items);
-            if (selectedNotif != null && NotifListener.packageOf(selectedNotif) == null) selectedNotif = null;
+            if (selectedNotif != null && NotifListener.find(selectedNotif) == null) selectedNotif = null;
             requestRender();
         });
     }
@@ -721,7 +725,7 @@ public final class PanelService extends Service implements EngineLink.Listener, 
         if (id.startsWith("notif:")) {
             String key = id.substring(6);
             if (key.equals(selectedNotif)) {
-                open(NotifListener.packageOf(key));
+                open(NotifListener.find(key));
             } else {
                 selectedNotif = key;
                 List<NotifListener.Item> n = renderer.notifications;
@@ -732,7 +736,7 @@ public final class PanelService extends Service implements EngineLink.Listener, 
         switch (id) {
             case "ticker": {
                 NotifListener.Item t = renderer.currentTicker();
-                if (t != null) open(t.pkg);
+                open(t);
                 break;
             }
             case "torch":
@@ -776,8 +780,14 @@ public final class PanelService extends Service implements EngineLink.Listener, 
         main.postDelayed(this::readTiles, 2500);
     }
 
+    /** Opens an app of this user (the Apps and Player blocks). */
     private void open(String pkg) {
-        if (pkg != null) link.action(Proto.A_LAUNCH + pkg);
+        if (pkg != null) link.action(Proto.launch(pkg, -1));
+    }
+
+    /** Opens the app that posted a notification, in the user that posted it, so a dual app opens its own copy. */
+    private void open(NotifListener.Item n) {
+        if (n != null) link.action(Proto.launch(n.pkg, n.user));
     }
 
     private void haptic() {

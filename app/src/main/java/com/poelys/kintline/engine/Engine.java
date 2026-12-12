@@ -56,15 +56,22 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
     private IBinder token;
     private Link link;
     private TouchReader touch;
+    // Held for the engine's lifetime: the system keeps only a weak reference to a window-infos
+    // listener, so an unreferenced watcher was garbage collected and the keyboard went unnoticed.
+    private ImeWatcher imeWatcher;
 
     // Guarded by `lock`.
     private Geometry geo;
     private Geometry.Proj cur;
     private Sf.Layer layer;
     private Bitmap frame;
+    private byte[] framePx; // frame's pixels as the app sent them, for patching changed rows into
     private float panelAlpha;
     private boolean enabled; // shift applied (or being applied)
-    private boolean stretched; // keyboard "full" mode currently active
+    private boolean imeWide; // keyboard "full" mode: the keyboard is spread over the strip, or spreading
+    private float imeSpread; // how far: 0 = beside the strip, 1 = over it
+    private ImeArea imeArea; // the keyboard's layer, held while full mode may need it
+    private boolean imeAreaFailed; // this phone can't hand it over: don't keep asking
     private boolean animating;
     private boolean screenOn = true;
     private boolean dozing; // the screen shows the Always On Display
@@ -74,6 +81,7 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
     private ScheduledFuture<?> holdTicker;
 
     private volatile boolean imeVisible;
+    private volatile int imeTop = -1; // the keyboard's upper edge, oriented pixels; -1 when it is down
     private volatile boolean quit;
     private VideoBg video;
     private volatile Recorder recorder; // demo recording, when asked for
@@ -96,7 +104,11 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
         touch = TouchReader.open(this);
         if (touch != null) touch.start();
         else Log.w("no touchscreen found; panel taps and dead-zone fill are off");
-        if (!new ImeWatcher(this).start()) Log.w("keyboard mode switching is off");
+        imeWatcher = new ImeWatcher(this);
+        if (!imeWatcher.start()) {
+            imeWatcher = null;
+            Log.w("keyboard mode switching is off");
+        }
 
         Log.i("engine up, " + Sys.display() + ", strip=" + conf.strip + " band=" + conf.band + " @" + conf.ref
                 + " " + conf.edge + " enabled=" + conf.enabled);
@@ -138,7 +150,7 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
                     screenOn = on;
                     dozing = doze;
                     if (on) drawPanel(); // the layer may still hold the dim strip
-                    showPanel(panelUp() && !stretched);
+                    showPanel(panelUp());
                     if (video != null) {
                         if (on && !hot) video.play();
                         else video.park();
@@ -156,10 +168,11 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
                 if (!d.sameAs(last) || now - lastAssert > 2000) {
                     // Something else (or nothing) touched the display: put our projection back.
                     if (d.logicalW != geo.ui.width() || d.logicalH != geo.ui.height()) {
-                        Log.i("logical size changed under us (" + d + "), re-forcing");
+                        if (sizeRefusal == null) Log.i("logical size changed under us (" + d + "), re-forcing");
                         forceSize(geo);
                     }
                     apply(cur);
+                    placeIme();
                     lastAssert = now;
                 }
             }
@@ -221,7 +234,7 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
                 placePanel(t, 1f);
                 t.apply();
                 enabled = true;
-                stretched = false;
+                imeWide = false;
             }
             sendGeometry();
             long start = SystemClock.uptimeMillis();
@@ -253,24 +266,27 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
             if (video != null && screenOn && !hot) video.play();
         }
         widenBackGesture(g); // slow (reads SystemUI's dump), so after the animation
-        if (imeVisible && Conf.KEYBOARD_FULL.equals(conf.keyboard)) setStretched(true);
+        updateKeyboardMode();
     }
 
     /** On -> off: the reverse. The OS picture spreads back over the strip as the panel slides out. */
     private void disable() {
         Geometry g;
-        boolean wasStretched;
+        synchronized (lock) {
+            if (!enabled) return;
+        }
+        setImeWide(false);
+        closeImeArea();
         synchronized (lock) {
             if (!enabled) return;
             animating = true;
             g = geo;
-            wasStretched = stretched;
         }
         Sf.Layer cover = null;
         try {
             Bitmap shot = screenOn ? Shot.capture() : null;
-            Rect from = wasStretched ? new Rect(0, 0, g.ow, g.oh) : new Rect(g.ui);
-            if (shot != null && !wasStretched && shot.getWidth() == g.ow && shot.getHeight() == g.oh) {
+            Rect from = new Rect(g.ui);
+            if (shot != null && shot.getWidth() == g.ow && shot.getHeight() == g.oh) {
                 Bitmap ui = Bitmap.createBitmap(shot, g.ui.left, g.ui.top, g.ui.width(), g.ui.height());
                 shot.recycle();
                 shot = ui;
@@ -295,8 +311,7 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
                 Sf.setProjection(t, token, idn.rotation, idn.layerStack, idn.display);
                 cur = idn;
                 if (cover != null) place(t, cover, idn, new RectF(from));
-                stretched = false;
-                placePanel(t, wasStretched ? 1f : 0f);
+                placePanel(t, 0f);
                 t.apply();
             }
             long start = SystemClock.uptimeMillis();
@@ -307,10 +322,8 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
                     SurfaceControl.Transaction t = new SurfaceControl.Transaction();
                     Sf.setProjection(t, token, idn.rotation, idn.layerStack, idn.display);
                     if (cover != null) place(t, cover, idn, mix(new RectF(from), full(g), e));
-                    if (!wasStretched) {
-                        panelAlpha = 1f - e;
-                        placePanel(t, e);
-                    }
+                    panelAlpha = 1f - e;
+                    placePanel(t, e);
                     t.apply();
                 }
                 if (t01 >= 1f) break;
@@ -336,48 +349,148 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
         Log.i("shift off");
     }
 
-    /** Keyboard "full" mode: no size change, so a pure projection animation is enough. */
-    private void setStretched(boolean on) {
-        Geometry g;
+    // ---------------------------------------------------------------- keyboard full mode (anim thread)
+
+    /**
+     * Applies the keyboard setting after anything that affects it: the keyboard coming up or going
+     * down, the setting changing, the shift going on, a rotation. "full" spreads the keyboard over
+     * the strip while it is up; "compact" keeps it beside the strip.
+     *
+     * The keyboard's area is held only while it is up beside the strip. While it is held, Android
+     * stops moving the keyboard's layer under the app that is typing (an organized IME container
+     * is left to its organizer), so when that app's window goes away (a rotation, switching apps)
+     * the layer is left without a parent and the keyboard is not drawn. Such a keyboard also drops
+     * out of the window list, so it reads as "down" here: letting go then makes Android put the
+     * layer back where it belongs, and the keyboard spreads again once it shows.
+     */
+    private void updateKeyboardMode() {
+        boolean on;
         synchronized (lock) {
-            if (!enabled || stretched == on || geo == null) return;
-            animating = true;
-            g = geo;
+            on = enabled && imeVisible && geo != null && sideStrip(geo);
         }
-        try {
-            Geometry.Proj a = on ? g.shifted() : g.stretched(), b = on ? g.stretched() : g.shifted();
-            if (!on) {
-                synchronized (lock) {
-                    stretched = false;
-                }
-            }
-            long start = SystemClock.uptimeMillis();
-            while (true) {
-                float t01 = Math.min(1f, (SystemClock.uptimeMillis() - start) / (float) STRETCH_MS);
-                float e = ease(t01);
-                synchronized (lock) {
-                    SurfaceControl.Transaction t = new SurfaceControl.Transaction();
-                    Geometry.Proj p = a.lerp(b, e);
-                    Sf.setProjection(t, token, p.rotation, p.layerStack, p.display);
-                    cur = p;
-                    panelAlpha = on ? 1f - e : e;
-                    placePanel(t, on ? e : 1f - e);
-                    t.apply();
-                }
-                if (t01 >= 1f) break;
-                SystemClock.sleep(8);
-            }
-            synchronized (lock) {
-                stretched = on;
-                apply(b);
-                showPanel(!on && screenOn);
-            }
-            sendGeometry();
-        } finally {
-            synchronized (lock) {
-                animating = false;
+        if (on && Conf.KEYBOARD_FULL.equals(conf.keyboard)) {
+            openImeArea();
+            setImeWide(true);
+        } else {
+            setImeWide(false);
+            closeImeArea();
+        }
+    }
+
+    private void openImeArea() {
+        synchronized (lock) {
+            if (imeArea != null || imeAreaFailed) return;
+        }
+        ImeArea a = ImeArea.open(); // binder calls: not under the lock
+        synchronized (lock) {
+            if (a == null) imeAreaFailed = true;
+            else imeArea = a;
+        }
+    }
+
+    /** Lets go of the keyboard's layer; Android gives it a fresh, normal one. Any thread. */
+    private void closeImeArea() {
+        ImeArea a;
+        synchronized (lock) {
+            a = imeArea;
+            imeArea = null;
+            imeSpread = 0f;
+            if (imeWide) {
+                imeWide = false;
+                SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+                cropPanel(t);
+                t.apply();
             }
         }
+        if (a != null) a.close();
+    }
+
+    /**
+     * Spreads the keyboard's layer over the strip (on) or brings it back beside the strip (off),
+     * animated. Only the keyboard changes: the OS keeps its size and place, so nothing re-lays out.
+     * Where the strip is above or below the keyboard, the keyboard has the full width already.
+     */
+    private void setImeWide(boolean on) {
+        ImeArea area;
+        float from;
+        synchronized (lock) {
+            area = imeArea;
+            if (on && (!enabled || geo == null || area == null || !sideStrip(geo))) on = false;
+            if (imeWide == on) return;
+            SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+            if (on) {
+                imeWide = true; // the strip makes room from the start
+            } else if (area == null) { // nothing to animate
+                imeWide = false;
+                imeSpread = 0f;
+            }
+            cropPanel(t);
+            t.apply();
+            if (area == null) return;
+            from = imeSpread;
+        }
+        float to = on ? 1f : 0f;
+        long start = SystemClock.uptimeMillis();
+        while (true) {
+            float t01 = Math.min(1f, (SystemClock.uptimeMillis() - start) / (float) STRETCH_MS);
+            synchronized (lock) {
+                // Let go of meanwhile, or turned sideways so the strip is no longer beside the keyboard.
+                if (imeArea != area || (on && !imeWide)) return;
+                imeSpread = from + (to - from) * ease(t01);
+                SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+                placeImeLayer(t);
+                t.apply();
+            }
+            if (t01 >= 1f) break;
+            SystemClock.sleep(8);
+        }
+        if (!on) {
+            synchronized (lock) {
+                if (imeArea != area) return;
+                imeWide = false;
+                SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+                cropPanel(t);
+                t.apply();
+            }
+        }
+    }
+
+    private void recropPanel() {
+        synchronized (lock) {
+            if (!imeWide) return;
+            SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+            cropPanel(t);
+            t.apply();
+        }
+    }
+
+    /** The strip runs down the left or right of the screen as it is now held, beside the keyboard. */
+    private static boolean sideStrip(Geometry g) {
+        return g.uiSide == Proto.SIDE_LEFT || g.uiSide == Proto.SIDE_RIGHT;
+    }
+
+    /** The keyboard's layer for the geometry in force and the current spread. Caller holds the lock. */
+    private void placeImeLayer(SurfaceControl.Transaction t) {
+        if (imeArea == null || geo == null) return;
+        float k = sideStrip(geo) ? imeSpread : 0f;
+        imeArea.place(t, 1f + ((float) geo.ow / geo.ui.width() - 1f) * k, -geo.ui.left * k);
+    }
+
+    /**
+     * Puts the spread keyboard back in place: after a rotation, and now and then in case something
+     * reset its layer. Turned so the strip is above or below the keyboard, it goes back to normal
+     * (it has the full width there). Caller holds the lock.
+     */
+    private void placeIme() {
+        if (imeArea == null || !imeWide || geo == null) return;
+        SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+        if (!sideStrip(geo)) {
+            imeWide = false;
+            imeSpread = 0f;
+            cropPanel(t);
+        }
+        placeImeLayer(t);
+        t.apply();
     }
 
     /** Waits until the apps have had time to redraw at the new size, then fades the cover away. */
@@ -419,7 +532,8 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
         boolean sizeChanged = geo == null || g.logicalNatW() != geo.logicalNatW() || g.logicalNatH() != geo.logicalNatH();
         geo = g;
         if (sizeChanged) forceSize(g);
-        apply(stretched ? g.stretched() : g.shifted());
+        apply(g.shifted());
+        placeIme();
         rebuildLayer(d.layerStack);
         panelAlpha = 1f;
         SurfaceControl.Transaction t = new SurfaceControl.Transaction();
@@ -436,6 +550,7 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
             if (!on) return;
             restoreBackGesture();
             widenBackGesture(g);
+            updateKeyboardMode(); // the strip may now be beside the keyboard, or no longer
         });
     }
 
@@ -500,9 +615,29 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
         }
     }
 
+    private long sizeRefusedAt = -60_000;
+    private String sizeRefusal;
+
     private void forceSize(Geometry g) {
+        long now = SystemClock.uptimeMillis();
+        // Refused (see below): asking again every 2 s only runs `wm` for nothing.
+        if (sizeRefusal != null && now - sizeRefusedAt < 30_000) return;
         writeUndo();
-        Sys.exec("wm", "size", g.logicalNatW() + "x" + g.logicalNatH());
+        String out = Sys.exec("wm", "size", g.logicalNatW() + "x" + g.logicalNatH()).trim();
+        if (!out.contains("Exception") && !out.startsWith("error")) {
+            sizeRefusal = null;
+            return;
+        }
+        sizeRefusedAt = now;
+        String first = out.split("\n", 2)[0];
+        if (!first.equals(sizeRefusal)) {
+            // e.g. realme/OPPO (ColorOS) refuse it with a SecurityException until "Disable
+            // permission monitoring" is on in Developer options (issue #4).
+            Log.w("the system refused to resize the screen: " + first
+                    + (first.contains("SecurityException")
+                    ? " (realme/OPPO/OnePlus: turn on Developer options > Disable permission monitoring)" : ""));
+        }
+        sizeRefusal = first;
     }
 
     private void writeUndo() {
@@ -654,7 +789,23 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
         }
         place(t, layer, cur, r);
         t.setAlpha(layer.sc, panelAlpha);
-        t.setVisibility(layer.sc, panelUp() && panelAlpha > 0f && (!stretched || animating));
+        t.setVisibility(layer.sc, panelUp() && panelAlpha > 0f);
+        cropPanel(t);
+    }
+
+    /**
+     * While the keyboard is spread over the strip, the panel ends where the keyboard begins (above
+     * a side strip's keyboard part). Otherwise the whole panel shows. Caller holds the lock.
+     */
+    private void cropPanel(SurfaceControl.Transaction t) {
+        if (layer == null || geo == null) return;
+        int w = geo.panel.width(), h = geo.panel.height();
+        if (imeWide) {
+            int top = imeTop;
+            // Keyboard edge unknown: give the strip's whole height to the keyboard.
+            h = top < 0 ? 1 : Math.max(1, Math.min(h, top - geo.panel.top));
+        }
+        t.setCrop(layer.sc, new Rect(0, 0, w, h));
     }
 
     /**
@@ -764,7 +915,7 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
         synchronized (lock) {
             g = geo;
             on = screenOn;
-            shiftOn = enabled && !stretched;
+            shiftOn = enabled;
             aod = !on && dozing && conf.aod && shiftOn;
         }
         if (g == null || link == null) return;
@@ -813,22 +964,28 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
     // ---------------------------------------------------------------- touch routing (touch thread)
 
     private static final boolean DEBUG_TOUCH = false;
-    private static final int ROUTE_NONE = 0, ROUTE_PANEL = 1, ROUTE_FILL = 2, ROUTE_NATIVE = 3, ROUTE_OFF = 4;
+    private static final int ROUTE_NONE = 0, ROUTE_PANEL = 1, ROUTE_FILL = 2, ROUTE_NATIVE = 3, ROUTE_OFF = 4, ROUTE_EDGE = 5;
     private int route = ROUTE_NONE;
     private int primaryId = -1;
     private long downTime;
     private float lastX, lastY; // panel-local or logical, depending on route
+    private float panelDownX, panelDownY; // where a strip touch went down (oriented)
+    private float edgeFromX, edgeFromY, edgeAtX, edgeAtY; // edge swipe: finger and injected point at the start (logical)
+    /** The app turns this off while the strip is being edited (a block dragged off the strip is removed). */
+    private volatile boolean edgeSwipes = true;
 
     @Override
     public void onTouchFrame(int count, int[] ids, float[] xs, float[] ys) {
         Geometry g;
         Geometry.Proj p;
         boolean panelLive, on;
+        int kbTop;
         synchronized (lock) {
             g = geo;
             p = cur;
             on = enabled;
-            panelLive = enabled && !stretched && !animating && screenOn;
+            panelLive = enabled && !animating && screenOn;
+            kbTop = imeWide ? imeTop : -1;
             if (touch != null && g != null) {
                 touch.natW = g.natW;
                 touch.natH = g.natH;
@@ -845,7 +1002,19 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
             float[] o = g.toOriented(xs[0], ys[0]);
             if (DEBUG_TOUCH) Log.i("down nat=" + (int) xs[0] + "," + (int) ys[0] + " o=" + (int) o[0] + "," + (int) o[1]
                     + " frame=" + g.touchFrame.toShortString() + " panel=" + g.panel.toShortString());
-            if (panelLive && g.panel.contains((int) o[0], (int) o[1])) {
+            if (kbTop >= 0 && o[1] >= kbTop && g.panel.contains((int) o[0], (int) o[1])) {
+                // The keyboard is spread over the strip here: the touch is the keyboard's.
+                if (g.touchFrame.contains((int) o[0], (int) o[1])) {
+                    route = ROUTE_NATIVE; // the system takes it to the keyboard by itself
+                } else {
+                    float[] l = p.toLogical(o[0], o[1]);
+                    route = ROUTE_FILL;
+                    downTime = SystemClock.uptimeMillis();
+                    lastX = l[0];
+                    lastY = l[1];
+                    Sys.touch(MotionEvent.ACTION_DOWN, downTime, lastX, lastY);
+                }
+            } else if (panelLive && g.panel.contains((int) o[0], (int) o[1])) {
                 lastX = o[0] - g.panel.left;
                 lastY = o[1] - g.panel.top;
                 if (offRect(g.panel.width(), g.panel.height()).contains(lastX, lastY)) {
@@ -853,6 +1022,8 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
                     holdDown();
                 } else {
                     route = ROUTE_PANEL;
+                    panelDownX = o[0];
+                    panelDownY = o[1];
                     link.sendTouch(MotionEvent.ACTION_DOWN, lastX, lastY);
                 }
             } else if (conf.deadZone && on && !g.touchFrame.contains((int) o[0], (int) o[1])) {
@@ -886,9 +1057,15 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
                 route = ROUTE_NATIVE;
             }
         } else if (route == ROUTE_PANEL) {
+            if (edgeSwipes && count == 1 && startEdgeSwipe(g, p, o)) return;
             lastX = o[0] - g.panel.left;
             lastY = o[1] - g.panel.top;
             link.sendTouch(MotionEvent.ACTION_MOVE, lastX, lastY);
+        } else if (route == ROUTE_EDGE) {
+            float[] l = p.toLogical(o[0], o[1]);
+            lastX = clamp(edgeAtX + l[0] - edgeFromX, g.ui.width());
+            lastY = clamp(edgeAtY + l[1] - edgeFromY, g.ui.height());
+            Sys.touch(MotionEvent.ACTION_MOVE, downTime, lastX, lastY);
         } else if (route == ROUTE_FILL) {
             if (count > 1 || g.touchFrame.contains((int) o[0], (int) o[1])) {
                 // The system picks the touch up from here on; hand it over.
@@ -903,9 +1080,40 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
         }
     }
 
+    /**
+     * A strip along the bottom (or top) of the screen, as it is held, sits where the system's home
+     * swipe (or notification pull) starts, and the system never sees touches there. A swipe that
+     * starts on the strip and heads for the apps therefore goes on as that edge swipe: the strip
+     * lets go of it, and from here the finger's moves are injected from the edge of the apps' area
+     * (issue #8). The system dropped this touch when it went down outside the apps' area, so the
+     * injected one has the gesture to itself until the finger lifts.
+     */
+    private boolean startEdgeSwipe(Geometry g, Geometry.Proj p, float[] o) {
+        boolean below = g.uiSide == Proto.SIDE_TOP; // the apps are above the strip
+        if (!below && g.uiSide != Proto.SIDE_BOTTOM) return false; // side strips keep their touches
+        float toward = below ? panelDownY - o[1] : o[1] - panelDownY;
+        if (toward < Math.max(32f, g.strip / 4f) || toward < 1.5f * Math.abs(o[0] - panelDownX)) return false;
+        link.sendTouch(MotionEvent.ACTION_CANCEL, o[0] - g.panel.left, o[1] - g.panel.top);
+        float[] l = p.toLogical(o[0], o[1]);
+        edgeFromX = l[0];
+        edgeFromY = l[1];
+        edgeAtX = clamp(l[0], g.ui.width());
+        edgeAtY = below ? g.ui.height() - 1 : 0;
+        route = ROUTE_EDGE;
+        downTime = SystemClock.uptimeMillis();
+        lastX = edgeAtX;
+        lastY = edgeAtY;
+        Sys.touch(MotionEvent.ACTION_DOWN, downTime, lastX, lastY);
+        return true;
+    }
+
+    private static float clamp(float v, int size) {
+        return Math.max(0f, Math.min(size - 1, v));
+    }
+
     private void finishGesture() {
         if (route == ROUTE_PANEL) link.sendTouch(MotionEvent.ACTION_UP, lastX, lastY);
-        else if (route == ROUTE_FILL) Sys.touch(MotionEvent.ACTION_UP, downTime, lastX, lastY);
+        else if (route == ROUTE_FILL || route == ROUTE_EDGE) Sys.touch(MotionEvent.ACTION_UP, downTime, lastX, lastY);
         else if (route == ROUTE_OFF) holdRelease();
         route = ROUTE_NONE;
         primaryId = -1;
@@ -919,10 +1127,17 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
     // ---------------------------------------------------------------- keyboard (SF callback thread)
 
     @Override
-    public void onImeVisible(boolean visible) {
+    public void onIme(boolean visible, int top) {
+        boolean changed = visible != imeVisible;
         imeVisible = visible;
-        if (!Conf.KEYBOARD_FULL.equals(conf.keyboard)) return;
-        runAnim(() -> setStretched(visible));
+        imeTop = top;
+        if (!changed) {
+            // The keyboard moved or resized: the strip follows its edge. Not on this thread: it is
+            // SurfaceFlinger's callback, which must never wait for the engine's lock.
+            timer.execute(this::recropPanel);
+            return;
+        }
+        if (Conf.KEYBOARD_FULL.equals(conf.keyboard)) runAnim(this::updateKeyboardMode);
     }
 
     // ---------------------------------------------------------------- app link (link thread)
@@ -942,9 +1157,11 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
     public void onDisconnected() {
         if (link.connected()) return; // a short command connection ended; the panel's is still up
         Log.i("app disconnected");
+        edgeSwipes = true; // the app says again if the strip is still being edited
         synchronized (lock) {
             if (frame != null) frame.recycle();
             frame = null;
+            framePx = null;
             drawPanel();
         }
     }
@@ -956,6 +1173,21 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
         synchronized (lock) {
             if (frame != null) frame.recycle();
             frame = b;
+            framePx = rgba;
+            drawPanel();
+        }
+    }
+
+    @Override
+    public void onFrameRows(int w, int h, int[] y, int[] rows, byte[][] px) {
+        synchronized (lock) {
+            if (frame == null || framePx == null || frame.getWidth() != w || frame.getHeight() != h) {
+                // Can't happen with a well-behaved app (it sends a whole frame first); keep what's shown.
+                Log.w("rows for a " + w + "x" + h + " frame the engine doesn't have");
+                return;
+            }
+            for (int i = 0; i < y.length; i++) System.arraycopy(px[i], 0, framePx, y[i] * w * 4, rows[i] * w * 4);
+            frame.copyPixelsFromBuffer(ByteBuffer.wrap(framePx));
             drawPanel();
         }
     }
@@ -969,7 +1201,7 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
             aodFrame = b;
             if (screenOn || !dozing || !enabled || animating) return;
             drawPanel(); // picture first, then show it
-            showPanel(panelUp() && !stretched);
+            showPanel(panelUp());
         }
         // The display only takes new pictures while drawing (DOZE), not once it has frozen (DOZE_SUSPEND).
         int state = -1;
@@ -1022,15 +1254,58 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
                 }
                 if (a.startsWith(Proto.A_QS)) {
                     quickSetting(a.substring(Proto.A_QS.length()));
+                } else if (a.startsWith(Proto.A_EDGE_SWIPE)) {
+                    edgeSwipes = !a.endsWith("off");
                 } else if (a.startsWith(Proto.A_LAUNCH)) {
-                    String pkg = a.substring(Proto.A_LAUNCH.length());
-                    if (pkg.matches("[A-Za-z0-9_.]+")) {
-                        Sys.execAsync("monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1");
-                    }
+                    String target = a.substring(Proto.A_LAUNCH.length()); // package, or package@user
+                    int at = target.indexOf('@');
+                    String pkg = at < 0 ? target : target.substring(0, at);
+                    String user = at < 0 ? "current" : target.substring(at + 1);
+                    if (pkg.matches("[A-Za-z0-9_.]+") && user.matches("current|[0-9]{1,6}")) launch(pkg, user);
                 } else {
                     Log.w("unknown action " + a);
                 }
         }
+    }
+
+    /**
+     * Opens an app the way the home screen does: its launcher activity, in its own task. Not with
+     * monkey: every monkey run ends by turning the screen upright and switching auto-rotate on
+     * (freezeRotation(0), then thawRotation()), so opening an app from the strip undid the user's
+     * rotation lock.
+     *
+     * `user` is "current" or an Android user id: a dual app (Samsung Dual Messenger, user 95) or a
+     * work profile has its own copy of the app, and a notification from it must open that copy.
+     */
+    private static void launch(String pkg, String user) {
+        Thread t = new Thread(() -> {
+            // Never let a failure here reach the engine's crash handler, which would end the engine.
+            try {
+                String component = launcherActivity(pkg, Sys.exec("cmd", "package", "query-activities", "--brief",
+                        "--user", user, "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", pkg));
+                if (component == null) {
+                    Log.w("no launcher activity in " + pkg + " for user " + user);
+                    return;
+                }
+                String out = Sys.exec("am", "start", "--user", user, "-n", component, "-a", "android.intent.action.MAIN",
+                        "-c", "android.intent.category.LAUNCHER",
+                        "-f", "0x10200000"); // NEW_TASK | RESET_TASK_IF_NEEDED, like the launcher
+                if (out.contains("Error")) Log.w("launch " + component + " for user " + user + ": " + out.trim());
+            } catch (RuntimeException e) {
+                Log.e("launch " + pkg + " for user " + user, e);
+            }
+        }, "launch");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** The first "package/activity" line that {@code cmd package query-activities --brief} prints for pkg. */
+    static String launcherActivity(String pkg, String out) {
+        for (String line : out.split("\n")) {
+            String t = line.trim();
+            if (t.startsWith(pkg + "/") && t.indexOf(' ') < 0) return t;
+        }
+        return null;
     }
 
     /**
@@ -1098,7 +1373,7 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
                 }
             }
             if (conf.enabled && conf.isConfigured()) enable();
-            if (imeVisible) setStretched(Conf.KEYBOARD_FULL.equals(conf.keyboard));
+            updateKeyboardMode();
         });
     }
 
@@ -1124,6 +1399,7 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
     /** Called on SIGTERM, a crash, or shutdown: put the screen back without animating. */
     void restoreNow() {
         try {
+            closeImeArea(); // Android would also do this once the engine is gone
             boolean wasOn;
             synchronized (lock) {
                 releaseVideo();

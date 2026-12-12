@@ -48,6 +48,12 @@ public final class EngineLink {
     private volatile DataOutputStream out;
     private volatile Socket socket;
     private volatile boolean connected;
+    // What the engine shows now (the last frame sent on `shownOn`), for sending only what changed.
+    private byte[] shown;
+    private DataOutputStream shownOn;
+    private int shownW, shownH;
+    /** The next frame goes out whole: the engine may have redrawn or dropped what it had. */
+    private volatile boolean resync;
 
     public EngineLink(Conf conf, Listener listener) {
         this.conf = conf;
@@ -99,6 +105,7 @@ public final class EngineLink {
                     g.screenOn = in.readBoolean(); g.shiftOn = in.readBoolean();
                     g.offZone = in.readInt(); g.band = in.readInt();
                     if (engineProtocol >= 2) g.aod = in.readBoolean();
+                    resync = true; // rare (screen on/off, rotation, shift on/off): cheap insurance
                     main.post(() -> listener.onGeometry(g));
                     break;
                 }
@@ -126,23 +133,108 @@ public final class EngineLink {
         main.post(() -> listener.onEngine(c));
     }
 
-    /** Sends a panel frame. Drops it if a previous one is still being written. */
+    /**
+     * Sends a panel frame. A frame the engine already shows is not sent again, and an engine that
+     * speaks protocol 3 gets only the rows that changed. Call from one thread at a time.
+     */
     public boolean sendFrame(int w, int h, byte[] rgba, boolean aod) {
         DataOutputStream o = out;
         if (o == null || (aod && engineProtocol < 2)) return false;
         synchronized (this) {
             try {
-                o.writeByte(aod ? Proto.FRAME_AOD : Proto.FRAME);
-                o.writeInt(w);
-                o.writeInt(h);
-                o.writeInt(rgba.length);
-                o.write(rgba);
-                o.flush();
+                if (aod) {
+                    writeFrame(o, Proto.FRAME_AOD, w, h, rgba);
+                    return true;
+                }
+                byte[] b = shown;
+                if (b == null || o != shownOn || resync || shownW != w || shownH != h || b.length != rgba.length) {
+                    writeFrame(o, Proto.FRAME, w, h, rgba);
+                    if (b == null || b.length != rgba.length) b = new byte[rgba.length];
+                    System.arraycopy(rgba, 0, b, 0, rgba.length);
+                    shown = b;
+                    shownOn = o;
+                    shownW = w;
+                    shownH = h;
+                    resync = false;
+                    return true;
+                }
+                int[] bands = changedBands(b, rgba, w * 4, h);
+                if (bands.length == 0) return true; // the engine already shows exactly this
+                if (engineProtocol < 3) {
+                    writeFrame(o, Proto.FRAME, w, h, rgba);
+                } else {
+                    int row = w * 4;
+                    o.writeByte(Proto.FRAME_ROWS);
+                    o.writeInt(w);
+                    o.writeInt(h);
+                    o.writeInt(bands.length / 2);
+                    for (int i = 0; i < bands.length; i += 2) {
+                        o.writeInt(bands[i]);
+                        o.writeInt(bands[i + 1]);
+                        o.write(rgba, bands[i] * row, bands[i + 1] * row);
+                    }
+                    o.flush();
+                }
+                for (int i = 0; i < bands.length; i += 2) {
+                    int off = bands[i] * w * 4;
+                    System.arraycopy(rgba, off, b, off, bands[i + 1] * w * 4);
+                }
                 return true;
             } catch (IOException e) {
+                shown = null;
                 return false;
             }
         }
+    }
+
+    private static void writeFrame(DataOutputStream o, byte type, int w, int h, byte[] rgba) throws IOException {
+        o.writeByte(type);
+        o.writeInt(w);
+        o.writeInt(h);
+        o.writeInt(rgba.length);
+        o.write(rgba);
+        o.flush();
+    }
+
+    /** Rows that differ, as {y, rows} pairs; runs a few rows apart are sent as one. */
+    static int[] changedBands(byte[] a, byte[] b, int rowBytes, int h) {
+        final int join = 16, maxBands = 8;
+        int[] out = new int[maxBands * 2];
+        int n = 0, start = -1, end = -1;
+        for (int y = 0; y < h; y++) {
+            int off = y * rowBytes, stop = off + rowBytes;
+            boolean diff = false;
+            for (int i = off; i < stop; i++) {
+                if (a[i] != b[i]) {
+                    diff = true;
+                    break;
+                }
+            }
+            if (!diff) continue;
+            if (start >= 0 && y - end > join) {
+                if (n == out.length) { // too scattered: one band from the first change to here
+                    out[1] = end - out[0];
+                    n = 2;
+                } else {
+                    out[n++] = start;
+                    out[n++] = end - start;
+                }
+                start = y;
+            } else if (start < 0) {
+                start = y;
+            }
+            end = y + 1;
+        }
+        if (start >= 0) {
+            if (n == out.length) {
+                out[1] = end - out[0];
+                n = 2;
+            } else {
+                out[n++] = start;
+                out[n++] = end - start;
+            }
+        }
+        return java.util.Arrays.copyOf(out, n);
     }
 
     public void action(String a) {

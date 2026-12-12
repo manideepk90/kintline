@@ -23,6 +23,8 @@ final class Link extends Thread {
         void onConnected();
         void onDisconnected();
         void onFrame(int w, int h, byte[] rgba);
+        /** Rows y[i] .. y[i] + rows[i] of the last frame changed to px[i]. */
+        void onFrameRows(int w, int h, int[] y, int[] rows, byte[][] px);
         void onAodFrame(int w, int h, byte[] rgba);
         void onAction(String action);
         void onPause();
@@ -96,6 +98,28 @@ final class Link extends Thread {
                     in.readFully(px);
                     if (type == Proto.FRAME_AOD) handler.onAodFrame(w, h, px);
                     else handler.onFrame(w, h, px);
+                    break;
+                }
+                case Proto.FRAME_ROWS: {
+                    int w = in.readInt(), h = in.readInt(), bands = in.readInt();
+                    if (w <= 0 || h <= 0 || (long) w * h * 4 > MAX_FRAME || bands <= 0 || bands > 64) {
+                        throw new IOException("bad rows " + w + "x" + h + " in " + bands);
+                    }
+                    int[] ys = new int[bands], counts = new int[bands];
+                    byte[][] px = new byte[bands][];
+                    int total = 0;
+                    for (int i = 0; i < bands; i++) {
+                        int y = in.readInt(), rows = in.readInt();
+                        // Bands never add up to more than one frame: an out-of-memory error here would end the engine.
+                        if (y < 0 || rows <= 0 || y + rows > h || (total += rows) > h) {
+                            throw new IOException("bad band " + y + "+" + rows + " of " + h);
+                        }
+                        ys[i] = y;
+                        counts[i] = rows;
+                        px[i] = new byte[rows * w * 4];
+                        in.readFully(px[i]);
+                    }
+                    handler.onFrameRows(w, h, ys, counts, px);
                     break;
                 }
                 case Proto.ACTION: handler.onAction(in.readUTF()); break;

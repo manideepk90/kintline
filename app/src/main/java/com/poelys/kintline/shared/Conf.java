@@ -47,7 +47,7 @@ public final class Conf {
     public int accent = 0xFF39FF5A;
     /** Whether the user wants the shift on. The strip's OFF button and the app's switch flip it. */
     public boolean enabled = true;
-    /** "compact": keyboard stays beside the strip. "full": the screen widens while typing. */
+    /** "compact": keyboard stays beside the strip. "full": only the keyboard spreads over the strip while it is up. */
     public String keyboard = KEYBOARD_COMPACT;
 
     /** Optional video behind the strip (a file the engine can read), "" for none. */
