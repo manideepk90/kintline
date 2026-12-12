@@ -107,9 +107,13 @@ final class Link extends Thread {
                     }
                     int[] ys = new int[bands], counts = new int[bands];
                     byte[][] px = new byte[bands][];
+                    int total = 0;
                     for (int i = 0; i < bands; i++) {
                         int y = in.readInt(), rows = in.readInt();
-                        if (y < 0 || rows <= 0 || y + rows > h) throw new IOException("bad band " + y + "+" + rows + " of " + h);
+                        // Bands never add up to more than one frame: an out-of-memory error here would end the engine.
+                        if (y < 0 || rows <= 0 || y + rows > h || (total += rows) > h) {
+                            throw new IOException("bad band " + y + "+" + rows + " of " + h);
+                        }
                         ys[i] = y;
                         counts[i] = rows;
                         px[i] = new byte[rows * w * 4];
