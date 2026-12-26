@@ -27,15 +27,9 @@ final class Sf {
         if (displayControl != null) return displayControl;
         // Android 14+ keeps physical display tokens in services.jar (DisplayControl).
         Class<?> clf = Class.forName("com.android.internal.os.ClassLoaderFactory");
-        Method create = null;
-        for (Method m : clf.getDeclaredMethods()) {
-            if (m.getName().equals("createClassLoader") && m.getParameterTypes().length == 7
-                    && m.getParameterTypes()[0] == String.class) {
-                create = m;
-                break;
-            }
-        }
-        if (create == null) throw new IllegalStateException("ClassLoaderFactory.createClassLoader not found");
+        Method create = clf.getDeclaredMethod("createClassLoader",
+                String.class, String.class, String.class,
+                ClassLoader.class, int.class, boolean.class, String.class);
         create.setAccessible(true);
         ClassLoader cl = (ClassLoader) create.invoke(null, "/system/framework/services.jar", null, null,
                 ClassLoader.getSystemClassLoader(), 0, true, null);
