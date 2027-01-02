@@ -21,6 +21,10 @@ final class Sf {
     private static Class<?> displayControl;
     private static Method setProjection;
     private static Method setLayerStack;
+    private static Method setScale;
+    private static Method setMatrix;
+    private static Method setCrop;
+    private static Method setWindowCrop;
 
     @android.annotation.SuppressLint("BlockedPrivateApi") // runs in the engine (app_process), not the app
     private static Class<?> displayControl() throws Exception {
@@ -84,6 +88,44 @@ final class Sf {
                         SurfaceControl.class, int.class);
             }
             setLayerStack.invoke(t, sc, layerStack);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Uses Transaction.setScale (API 32+), falling back to setMatrix (Android 11-12). */
+    static void setScale(SurfaceControl.Transaction t, SurfaceControl sc, float sx, float sy) {
+        try {
+            if (setScale == null && setMatrix == null) {
+                try {
+                    setScale = SurfaceControl.Transaction.class.getMethod("setScale",
+                            SurfaceControl.class, float.class, float.class);
+                } catch (NoSuchMethodException e) {
+                    setMatrix = SurfaceControl.Transaction.class.getMethod("setMatrix",
+                            SurfaceControl.class, float.class, float.class, float.class, float.class);
+                }
+            }
+            if (setScale != null) setScale.invoke(t, sc, sx, sy);
+            else setMatrix.invoke(t, sc, sx, 0f, 0f, sy);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Uses Transaction.setCrop (API 32+), falling back to setWindowCrop (Android 11-12). */
+    static void setCrop(SurfaceControl.Transaction t, SurfaceControl sc, Rect crop) {
+        try {
+            if (setCrop == null && setWindowCrop == null) {
+                try {
+                    setCrop = SurfaceControl.Transaction.class.getMethod("setCrop",
+                            SurfaceControl.class, Rect.class);
+                } catch (NoSuchMethodException e) {
+                    setWindowCrop = SurfaceControl.Transaction.class.getMethod("setWindowCrop",
+                            SurfaceControl.class, Rect.class);
+                }
+            }
+            if (setCrop != null) setCrop.invoke(t, sc, crop);
+            else setWindowCrop.invoke(t, sc, crop);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }

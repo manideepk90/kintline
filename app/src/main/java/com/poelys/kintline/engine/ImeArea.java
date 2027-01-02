@@ -61,7 +61,7 @@ final class ImeArea {
 
     /** Puts the keyboard's layer at x' = tx + sx * x (logical display coordinates); 1, 0 is normal. */
     void place(SurfaceControl.Transaction t, float sx, float tx) {
-        t.setScale(leash, sx, 1f);
+        Sf.setScale(t, leash, sx, 1f);
         t.setPosition(leash, tx, 0f);
     }
 

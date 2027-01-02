@@ -523,7 +523,7 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
         float ky = (float) p.layerStack.height() / p.display.height();
         t.setPosition(l.sc, p.layerStack.left + (r.left - p.display.left) * kx,
                 p.layerStack.top + (r.top - p.display.top) * ky);
-        t.setScale(l.sc, r.width() / l.w * kx, r.height() / l.h * ky);
+        Sf.setScale(t, l.sc, r.width() / l.w * kx, r.height() / l.h * ky);
     }
 
     /** Rotation or resolution change: no animation, the system is already redrawing everything. */
@@ -805,7 +805,7 @@ final class Engine implements Link.Handler, TouchReader.Sink, ImeWatcher.Callbac
             // Keyboard edge unknown: give the strip's whole height to the keyboard.
             h = top < 0 ? 1 : Math.max(1, Math.min(h, top - geo.panel.top));
         }
-        t.setCrop(layer.sc, new Rect(0, 0, w, h));
+        Sf.setCrop(t, layer.sc, new Rect(0, 0, w, h));
     }
 
     /**
