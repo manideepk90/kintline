@@ -3,16 +3,14 @@
 
 package com.poelys.kintline.engine;
 
-import android.graphics.Rect;
-import android.graphics.Region;
-import android.view.InputWindowHandle;
-import android.window.WindowInfosListener;
-
 /**
- * Tells the engine when the on-screen keyboard appears, moves or goes away, from SurfaceFlinger's
- * window list (event driven; needs ACCESS_SURFACE_FLINGER, which the shell user holds).
+ * Tells the engine when the on-screen keyboard appears, moves or goes away.
+ *
+ * Uses SurfaceFlinger's {@code android.window.WindowInfosListener} (Android 13+) through
+ * {@link WindowInfosImeWatcher}, loaded lazily so the engine still starts on Android 11–12 where
+ * that hidden framework class does not exist.
  */
-final class ImeWatcher extends WindowInfosListener {
+final class ImeWatcher {
     interface Callback {
         /**
          * visible: a keyboard is up. top: its upper edge in oriented display pixels (the top of
@@ -21,12 +19,9 @@ final class ImeWatcher extends WindowInfosListener {
         void onIme(boolean visible, int top);
     }
 
-    private static final int TYPE_INPUT_METHOD = 2011;
-    private static final int NOT_VISIBLE = Refl.staticInt("android.os.InputConfig", "NOT_VISIBLE", 1 << 1);
-
     private final Callback callback;
-    private boolean last;
-    private int lastTop = -1;
+    // Strong reference for the engine's lifetime (SurfaceFlinger keeps only a weak reference).
+    private Object listener;
 
     ImeWatcher(Callback callback) {
         this.callback = callback;
@@ -34,45 +29,22 @@ final class ImeWatcher extends WindowInfosListener {
 
     boolean start() {
         try {
-            Refl.call(this, "register");
+            Class.forName("android.window.WindowInfosListener");
+        } catch (ClassNotFoundException | LinkageError e) {
+            Log.w("keyboard watcher unavailable (WindowInfosListener missing): " + e);
+            return false;
+        }
+        try {
+            Class<?> cls = Class.forName("com.poelys.kintline.engine.WindowInfosImeWatcher");
+            java.lang.reflect.Constructor<?> ctor = cls.getDeclaredConstructor(Callback.class);
+            ctor.setAccessible(true);
+            Object w = ctor.newInstance(callback);
+            Refl.call(w, "register");
+            listener = w;
             return true;
-        } catch (RuntimeException | LinkageError e) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             Log.w("keyboard watcher unavailable: " + e);
             return false;
         }
-    }
-
-    @Override
-    public void onWindowInfosChanged(InputWindowHandle[] handles, WindowInfosListener.DisplayInfo[] displays) {
-        boolean visible = false;
-        int top = Integer.MAX_VALUE;
-        for (InputWindowHandle h : handles) {
-            try {
-                if ((Integer) Refl.get(h, "layoutParamsType") != TYPE_INPUT_METHOD) continue;
-                if ((Integer) Refl.get(h, "displayId") != 0) continue;
-                if (((Integer) Refl.get(h, "inputConfig") & NOT_VISIBLE) != 0) continue;
-                Rect f = (Rect) Refl.get(h, "frame");
-                if (f.height() <= 0) continue;
-                visible = true;
-                top = Math.min(top, touchTop(h, f));
-            } catch (RuntimeException ignored) {
-            }
-        }
-        if (!visible) top = -1;
-        if (visible != last || top != lastTop) {
-            last = visible;
-            lastTop = top;
-            callback.onIme(visible, top);
-        }
-    }
-
-    /** The keyboard window's frame often reaches above the keys; its touchable region does not. */
-    private static int touchTop(InputWindowHandle h, Rect frame) {
-        try {
-            Region r = (Region) Refl.get(h, "touchableRegion");
-            if (r != null && !r.isEmpty()) return Math.max(frame.top, r.getBounds().top);
-        } catch (RuntimeException ignored) {
-        }
-        return frame.top;
     }
 }

@@ -120,8 +120,8 @@ final class VideoBg {
         float p = Math.max(0, Math.min(100, posPct)) / 100f;
         float sx = (vw - cw) * p, sy = (vh - ch) * p;
         Rect crop = new Rect(Math.round(sx), Math.round(sy), Math.round(sx + cw), Math.round(sy + ch));
-        t.setCrop(sc, crop);
-        t.setScale(sc, k, k);
+        Sf.setCrop(t, sc, crop);
+        Sf.setScale(t, sc, k, k);
         t.setPosition(sc, dest.left - crop.left * k, dest.top - crop.top * k);
     }
 
